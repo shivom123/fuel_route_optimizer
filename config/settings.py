@@ -104,7 +104,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Fuel route optimizer settings ---
 ORS_API_KEY = os.environ.get("ORS_API_KEY", "")  # required at runtime
-ORS_BASE_URL = os.environ.get("ORS_BASE_URL", "https://api.openrouteservice.org")
+ORS_BASE_URL = os.environ.get("ORS_BASE_URL", "https://api.heigit.org")
 ORS_TIMEOUT_SECONDS = float(os.environ.get("ORS_TIMEOUT_SECONDS", 10))
 
 VEHICLE_RANGE_MILES = float(os.environ.get("VEHICLE_RANGE_MILES", 500))
