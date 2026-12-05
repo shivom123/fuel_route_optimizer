@@ -32,6 +32,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
+    "drf_spectacular",
     "routing.apps.RoutingConfig",
 ]
 
@@ -96,6 +97,11 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "UNAUTHENTICATED_USER": None,
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "EXCEPTION_HANDLER": "routing.exceptions.custom_exception_handler",
+    # Per-IP limit for the API; protects the external routing quota.
+    "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.AnonRateThrottle"],
+    "DEFAULT_THROTTLE_RATES": {"anon": os.environ.get("API_THROTTLE_RATE", "30/min")},
 }
 
 AUTH_PASSWORD_VALIDATORS = []
@@ -128,6 +134,16 @@ GAZETTEER_FILE = BASE_DIR / "data" / "us_places_gazetteer.txt"
 GAZETTEER_COUSUB_FILE = BASE_DIR / "data" / "us_cousubs_gazetteer.txt"
 GEOCODE_CACHE_FILE = BASE_DIR / "data" / "geocode_cache.json"
 UNRESOLVED_STATIONS_CSV = BASE_DIR / "data" / "unresolved_stations.csv"
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Fuel Route Optimizer API",
+    "DESCRIPTION": (
+        "Plan a driving route inside the USA with the cheapest fuel stops and the total fuel "
+        "cost. Vehicle: 500 mile range, 10 MPG, starts with a full tank."
+    ),
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+}
 
 LOGGING = {
     "version": 1,

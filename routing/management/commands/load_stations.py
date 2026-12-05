@@ -1,10 +1,12 @@
 """Management command: clean, dedupe, geocode and save fuel stations."""
 
 import time
+from collections import Counter
 
 from django.conf import settings
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandParser
 
+from routing.models import FuelStation
 from routing.services import station_loader as loader
 from routing.services.station_index import clear_station_index_cache
 
@@ -17,7 +19,7 @@ UNRESOLVED_SHOWN = 20
 class Command(BaseCommand):
     help = "Clean, dedupe and geocode the fuel price CSV into FuelStation rows."
 
-    def add_arguments(self, parser) -> None:
+    def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument(
             "--csv", default=str(settings.FUEL_PRICES_CSV), help="Fuel prices CSV path."
         )
@@ -55,12 +57,10 @@ class Command(BaseCommand):
 
         deleted = 0
         if not options["dry_run"]:
-            deleted = loader.save_stations(good)
+            deleted = FuelStation.objects.upsert_many(good)
             clear_station_index_cache()  # pick up the reload in this process
 
-        by_source = {}
-        for row in good:
-            by_source[row["geocode_source"]] = by_source.get(row["geocode_source"], 0) + 1
+        by_source = Counter(row["geocode_source"] for row in good)
         rate = 100 * len(good) / len(stations) if stations else 0
 
         out = self.stdout.write
@@ -70,7 +70,7 @@ class Command(BaseCommand):
         out(f"Unique (city, state):    {len(pairs)}")
         out("Stations resolved by:")
         for source in ("place", "cousub", "nominatim"):
-            out(f"  {source:<10} {by_source.get(source, 0)}")
+            out(f"  {source:<10} {by_source[source]}")
         out(
             f"  (city/state pairs: place {stats['place']}, cousub {stats['cousub']}, "
             f"nominatim cache {stats['nominatim_cache']}, "

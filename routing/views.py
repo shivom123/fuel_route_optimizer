@@ -4,14 +4,21 @@ import logging
 from urllib.parse import urlencode
 
 from django.conf import settings
-from django.http import HttpResponse
+from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.views import View
+from drf_spectacular.utils import OpenApiExample, extend_schema
+from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .serializers import RouteRequestSerializer
+from .serializers import (
+    ErrorResponseSerializer,
+    HealthResponseSerializer,
+    RoutePlanResponseSerializer,
+    RouteRequestSerializer,
+)
 from .services.ors_client import PLACEHOLDER_KEY
 from .services.route_planner import PlannerError, get_route_planner
 from .services.station_index import get_station_index
@@ -34,7 +41,7 @@ def _run_planner(params: dict) -> dict:
     return result
 
 
-def _map_url(request, params: dict) -> str:
+def _map_url(request: HttpRequest, params: dict) -> str:
     query = urlencode(
         {
             "start": params["start"],
@@ -45,26 +52,52 @@ def _map_url(request, params: dict) -> str:
     return request.build_absolute_uri(reverse("route-map")) + "?" + query
 
 
+ROUTE_PLAN_DOCS = extend_schema(
+    summary="Plan a route with the cheapest fuel stops",
+    description=(
+        "Resolves start and finish (place names or `lat,lng`), makes one directions call and "
+        "returns the route, optimal fuel stops and total cost. Place names cost one extra "
+        "geocoding call each; identical requests are served from cache."
+    ),
+    request=RouteRequestSerializer,
+    responses={
+        200: RoutePlanResponseSerializer,
+        400: ErrorResponseSerializer,
+        422: ErrorResponseSerializer,
+        429: ErrorResponseSerializer,
+        500: ErrorResponseSerializer,
+        502: ErrorResponseSerializer,
+        503: ErrorResponseSerializer,
+    },
+    examples=[
+        OpenApiExample(
+            "Chicago to Dallas",
+            value={"start": "Chicago, IL", "finish": "Dallas, TX"},
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Coordinates with a wider corridor",
+            value={"start": "41.8781,-87.6298", "finish": "32.7767,-96.7970", "corridor_miles": 20},
+            request_only=True,
+        ),
+    ],
+)
+
+
 class RoutePlanView(APIView):
-    def post(self, request) -> Response:
+    @ROUTE_PLAN_DOCS
+    def post(self, request: Request) -> Response:
         serializer = RouteRequestSerializer(data=request.data)
-        if not serializer.is_valid():
-            return Response({"error": "invalid_request", "detail": serializer.errors}, status=400)
+        serializer.is_valid(raise_exception=True)  # errors formatted by custom_exception_handler
         params = serializer.validated_data
-        try:
-            result = _run_planner(params)
-        except PlannerError as exc:
-            logger.info(
-                "route start=%r finish=%r error=%s", params["start"], params["finish"], exc.code
-            )
-            return Response({"error": exc.code, "detail": str(exc)}, status=exc.http_status)
+        result = _run_planner(params)  # PlannerError is also handled there
         return Response({**result, "map_url": _map_url(request, params)})
 
 
 class RouteMapView(View):
     template_name = "routing/map.html"
 
-    def get(self, request) -> HttpResponse:
+    def get(self, request: HttpRequest) -> HttpResponse:
         context = {
             "start": request.GET.get("start", ""),
             "finish": request.GET.get("finish", ""),
@@ -89,7 +122,10 @@ class RouteMapView(View):
 
 
 class HealthView(APIView):
-    def get(self, request) -> Response:
+    throttle_classes = []  # monitoring must never be rate limited
+
+    @extend_schema(summary="Service health", responses=HealthResponseSerializer)
+    def get(self, request: Request) -> Response:
         key = (settings.ORS_API_KEY or "").strip()
         return Response(
             {

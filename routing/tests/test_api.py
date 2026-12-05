@@ -1,11 +1,16 @@
 """API and map page tests with a fake ORS client (no network)."""
 
+import tempfile
+from decimal import Decimal
+from io import StringIO
 from unittest import mock
 
 import numpy as np
 from django.core.cache import cache
+from django.core.management import call_command
 from django.test import TestCase
 from rest_framework.test import APIClient
+from rest_framework.throttling import AnonRateThrottle
 
 from routing.services import geo
 from routing.services.ors_client import (
@@ -13,8 +18,19 @@ from routing.services.ors_client import (
     ORSConfigError,
     ORSNotFound,
     ORSQuotaExceeded,
+    ORSRouteError,
     ORSUnavailable,
     RouteResult,
+)
+from routing.services.route_planner import (
+    LocationNotFoundError,
+    RouteNotPossibleError,
+    RoutePlanner,
+    RoutingConfigError,
+    RoutingQuotaError,
+    RoutingUnavailableError,
+    _money,
+    _translate_ors_error,
 )
 from routing.services.station_index import StationIndex
 
@@ -170,6 +186,11 @@ class RoutePlanApiTests(ApiTestCase):
         self.assertIn("finish", response.json()["detail"])
         self.assertEqual(self.post(corridor_miles=100).status_code, 400)
 
+    def test_other_errors_use_drf_default_handling(self):
+        response = self.client_api.get("/api/route/")
+        self.assertEqual(response.status_code, 405)
+        self.assertIn("not allowed", response.json()["detail"])
+
     def test_outside_usa(self):
         response = self.post("45.4215,-75.6972", "Beta, YY")
         self.assertEqual(response.status_code, 400)
@@ -238,6 +259,76 @@ class RoutePlanApiTests(ApiTestCase):
         self.assertIn("within the vehicle range", body["note"])
 
 
+class PlannerInternalsTests(ApiTestCase):
+    def test_money_is_exact_to_the_cent(self):
+        self.assertEqual(_money(Decimal("0.125")), Decimal("0.13"))  # halves round up
+        self.assertEqual(_money(Decimal("2.675")), Decimal("2.68"))
+        self.index = StationIndex(
+            [station(i, -100 + i * 0.7, price=2.9 + (i % 7) * 0.037) for i in range(1, 15)]
+        )
+        for finish in ("Beta, YY", "Gamma, ZZ"):
+            body = self.post(finish=finish).json()
+            costs = [Decimal(str(s["cost"])) for s in body["fuel_stops"]]
+            self.assertEqual(sum(costs, Decimal(0)), Decimal(str(body["total_fuel_cost"])))
+            for stop_cost in costs:
+                self.assertEqual(stop_cost, stop_cost.quantize(Decimal("0.01")))
+
+    def test_cached_result_is_not_shared_between_callers(self):
+        planner = RoutePlanner(client=self.fake, index=self.index)
+        first = planner.plan("Alpha, XX", "Beta, YY", 10)
+        first["fuel_stops"].clear()
+        first["meta"]["tampered"] = True
+        second = planner.plan("Alpha, XX", "Beta, YY", 10)
+        third = planner.plan("Alpha, XX", "Beta, YY", 10)
+        self.assertTrue(second["fuel_stops"])
+        self.assertNotIn("tampered", second["meta"])
+        self.assertIsNot(second, third)
+        self.assertTrue(second["meta"]["cached"])
+
+    def test_external_calls_are_counted_per_request(self):
+        planner = RoutePlanner(client=self.fake, index=self.index)
+        self.assertEqual(planner.plan("Alpha, XX", "Beta, YY", 10)["meta"]["external_api_calls"], 3)
+        self.assertEqual(
+            planner.plan("Alpha, XX", "Gamma, ZZ", 10)["meta"]["external_api_calls"], 2
+        )
+
+    def test_ors_errors_map_to_planner_errors(self):
+        cases = [
+            (ORSNotFound("x"), LocationNotFoundError, "Could not find a location for 'Nowhere'."),
+            (
+                ORSRouteError("point not found (ORS error 2010)"),
+                RouteNotPossibleError,
+                "point not found",
+            ),
+            (ORSQuotaExceeded("q"), RoutingQuotaError, "quota"),
+            (ORSUnavailable("u"), RoutingUnavailableError, "temporarily unavailable"),
+            (ORSConfigError("secret-key-details"), RoutingConfigError, "not configured"),
+        ]
+        for exc, planner_class, text in cases:
+            error = _translate_ors_error(exc, "Nowhere")
+            self.assertIsInstance(error, planner_class)
+            self.assertIn(text, str(error))
+        self.assertNotIn(
+            "secret-key-details", str(_translate_ors_error(ORSConfigError("secret-key-details")))
+        )
+
+
+class ThrottleTests(ApiTestCase):
+    def test_31st_call_in_a_minute_is_throttled(self):
+        # DRF reads rates when the class is defined, so patch the class-level table.
+        with mock.patch.dict(AnonRateThrottle.THROTTLE_RATES, {"anon": "30/min"}):
+            for _ in range(30):
+                self.assertEqual(
+                    self.client_api.post("/api/route/", {}, format="json").status_code, 400
+                )
+            response = self.client_api.post("/api/route/", {}, format="json")
+            health = self.client_api.get("/api/health/")
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.json()["error"], "throttled")
+        self.assertIn("Retry-After", response.headers)
+        self.assertEqual(health.status_code, 200)  # health is never throttled
+
+
 class PageTests(ApiTestCase):
     def test_map_with_params_renders_route(self):
         response = self.client.get("/map/", {"start": "Alpha, XX", "finish": "Beta, YY"})
@@ -259,6 +350,22 @@ class PageTests(ApiTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertContains(response, "Could not find a location", status_code=400)
         self.assertContains(response, "Nowhere, QQ", status_code=400)
+
+    def test_openapi_schema_and_docs_are_served(self):
+        schema = self.client_api.get("/api/schema/?format=json")
+        self.assertEqual(schema.status_code, 200)
+        self.assertIn("/api/route/", schema.json()["paths"])
+        self.assertEqual(self.client.get("/api/docs/").status_code, 200)
+
+    def test_openapi_schema_validates_without_warnings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            call_command(
+                "spectacular",
+                validate=True,
+                fail_on_warn=True,
+                file=f"{tmp}/schema.yml",
+                stderr=StringIO(),
+            )
 
     def test_root_redirects_to_map(self):
         self.assertRedirects(self.client.get("/"), "/map/")

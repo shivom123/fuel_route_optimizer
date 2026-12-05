@@ -1,6 +1,6 @@
 """Clean, dedupe and geocode the raw fuel price CSV.
 
-Pure functions only; the sole Django usage is ``save_stations``. Station
+Pure functions only, no Django imports (saving lives on the FuelStation manager). Station
 coordinates come from Census Gazetteer centroids (places, then county
 subdivisions), with a cached Nominatim lookup as the last resort.
 """
@@ -15,63 +15,10 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-CANADA = {"AB", "BC", "MB", "NB", "NS", "ON", "QC", "SK", "YT"}
+from routing.constants import CANADA, STATE_NAMES
+
 LAT_RANGE = (18, 72)
 LNG_RANGE = (-180, -65)
-
-STATE_NAMES = {
-    "AL": "Alabama",
-    "AK": "Alaska",
-    "AZ": "Arizona",
-    "AR": "Arkansas",
-    "CA": "California",
-    "CO": "Colorado",
-    "CT": "Connecticut",
-    "DE": "Delaware",
-    "DC": "District of Columbia",
-    "FL": "Florida",
-    "GA": "Georgia",
-    "HI": "Hawaii",
-    "ID": "Idaho",
-    "IL": "Illinois",
-    "IN": "Indiana",
-    "IA": "Iowa",
-    "KS": "Kansas",
-    "KY": "Kentucky",
-    "LA": "Louisiana",
-    "ME": "Maine",
-    "MD": "Maryland",
-    "MA": "Massachusetts",
-    "MI": "Michigan",
-    "MN": "Minnesota",
-    "MS": "Mississippi",
-    "MO": "Missouri",
-    "MT": "Montana",
-    "NE": "Nebraska",
-    "NV": "Nevada",
-    "NH": "New Hampshire",
-    "NJ": "New Jersey",
-    "NM": "New Mexico",
-    "NY": "New York",
-    "NC": "North Carolina",
-    "ND": "North Dakota",
-    "OH": "Ohio",
-    "OK": "Oklahoma",
-    "OR": "Oregon",
-    "PA": "Pennsylvania",
-    "RI": "Rhode Island",
-    "SC": "South Carolina",
-    "SD": "South Dakota",
-    "TN": "Tennessee",
-    "TX": "Texas",
-    "UT": "Utah",
-    "VT": "Vermont",
-    "VA": "Virginia",
-    "WA": "Washington",
-    "WV": "West Virginia",
-    "WI": "Wisconsin",
-    "WY": "Wyoming",
-}
 
 
 # --- text cleaning / normalisation -------------------------------------------
@@ -385,32 +332,3 @@ def write_unresolved(path: str | Path, unresolved: list[dict[str, Any]]) -> None
         writer.writerow(["opis_id", "name", "city", "state"])
         for s in sorted(unresolved, key=lambda s: s["opis_id"]):
             writer.writerow([s["opis_id"], s["name"], s["city"], s["state"]])
-
-
-def save_stations(rows: list[dict[str, Any]], batch_size: int = 1000) -> int:
-    """Upsert rows by opis_id, delete stations no longer present; return deleted count."""
-    from django.db import transaction
-
-    from routing.models import FuelStation
-
-    fields = [
-        "name",
-        "address",
-        "city",
-        "state",
-        "price",
-        "latitude",
-        "longitude",
-        "geocode_source",
-    ]
-    objects = [FuelStation(**row) for row in rows]
-    with transaction.atomic():
-        for i in range(0, len(objects), batch_size):
-            FuelStation.objects.bulk_create(
-                objects[i : i + batch_size],
-                update_conflicts=True,
-                unique_fields=["opis_id"],
-                update_fields=fields,
-            )
-        deleted, _ = FuelStation.objects.exclude(opis_id__in=[r["opis_id"] for r in rows]).delete()
-    return deleted
