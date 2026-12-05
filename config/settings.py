@@ -120,3 +120,5 @@ GEOCODE_CACHE_SECONDS = int(os.environ.get("GEOCODE_CACHE_SECONDS", 604800))
 FUEL_PRICES_CSV = BASE_DIR / "data" / "fuel-prices-for-be-assessment.csv"
 GAZETTEER_FILE = BASE_DIR / "data" / "us_places_gazetteer.txt"
 GAZETTEER_COUSUB_FILE = BASE_DIR / "data" / "us_cousubs_gazetteer.txt"
+GEOCODE_CACHE_FILE = BASE_DIR / "data" / "geocode_cache.json"
+UNRESOLVED_STATIONS_CSV = BASE_DIR / "data" / "unresolved_stations.csv"
