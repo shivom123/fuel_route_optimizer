@@ -23,4 +23,9 @@ def custom_exception_handler(exc: Exception, context: dict[str, Any]) -> Respons
         return Response({"error": exc.code, "detail": str(exc)}, status=exc.http_status)
     if isinstance(exc, exceptions.ValidationError):
         return Response({"error": "invalid_request", "detail": exc.detail}, status=400)
+    if isinstance(exc, exceptions.Throttled):
+        headers = {"Retry-After": str(int(exc.wait))} if exc.wait else None
+        return Response(
+            {"error": "throttled", "detail": str(exc.detail)}, status=429, headers=headers
+        )
     return exception_handler(exc, context)

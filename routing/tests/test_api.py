@@ -6,6 +6,7 @@ import numpy as np
 from django.core.cache import cache
 from django.test import TestCase
 from rest_framework.test import APIClient
+from rest_framework.throttling import AnonRateThrottle
 
 from routing.services import geo
 from routing.services.ors_client import (
@@ -241,6 +242,22 @@ class RoutePlanApiTests(ApiTestCase):
         self.assertEqual(body["fuel_stops"], [])
         self.assertEqual(body["total_fuel_cost"], 0)
         self.assertIn("within the vehicle range", body["note"])
+
+
+class ThrottleTests(ApiTestCase):
+    def test_31st_call_in_a_minute_is_throttled(self):
+        # DRF reads rates when the class is defined, so patch the class-level table.
+        with mock.patch.dict(AnonRateThrottle.THROTTLE_RATES, {"anon": "30/min"}):
+            for _ in range(30):
+                self.assertEqual(
+                    self.client_api.post("/api/route/", {}, format="json").status_code, 400
+                )
+            response = self.client_api.post("/api/route/", {}, format="json")
+            health = self.client_api.get("/api/health/")
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.json()["error"], "throttled")
+        self.assertIn("Retry-After", response.headers)
+        self.assertEqual(health.status_code, 200)  # health is never throttled
 
 
 class PageTests(ApiTestCase):

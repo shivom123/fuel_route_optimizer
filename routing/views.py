@@ -82,6 +82,8 @@ class RouteMapView(View):
 
 
 class HealthView(APIView):
+    throttle_classes = []  # monitoring must never be rate limited
+
     def get(self, request) -> Response:
         key = (settings.ORS_API_KEY or "").strip()
         return Response(
