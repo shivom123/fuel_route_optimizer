@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 PLACEHOLDER_KEY = "your-openrouteservice-key"
 GEOCODE_PATH = "/pelias/v1/search"
 DIRECTIONS_PATH = "/openrouteservice/v2/directions/driving-car"
+# City centroids often fall in parks, mountains or water (ORS's default snap
+# radius is only 350 m, which failed for El Paso). 5 km is generous for a city
+# but still fails loudly for a point in the middle of nowhere.
+SNAP_RADIUS_METERS = 5000
 
 
 class ORSError(Exception):
@@ -116,6 +120,7 @@ class ORSClient:
             "units": "mi",
             "instructions": False,
             "geometry": True,
+            "radiuses": [SNAP_RADIUS_METERS, SNAP_RADIUS_METERS],
         }
         data = self._request("POST", DIRECTIONS_PATH, json=body, client_error=ORSRouteError)
         try:

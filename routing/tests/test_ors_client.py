@@ -74,6 +74,7 @@ class ORSClientTests(SimpleTestCase):
         sent = session.request.call_args.kwargs["json"]
         self.assertEqual(sent["coordinates"][0], [-87.6298, 41.8781])  # [lng, lat]
         self.assertEqual(sent["units"], "mi")
+        self.assertEqual(sent["radiuses"], [5000, 5000])  # snap off-road city centroids to a road
 
     def test_status_mapping(self):
         cases = [(401, {}, ORSConfigError), (429, {}, ORSQuotaExceeded),

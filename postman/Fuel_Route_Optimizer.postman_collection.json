@@ -1,0 +1,824 @@
+{
+  "info": {
+    "name": "Fuel Route Optimizer",
+    "description": "Fuel Route Optimizer API. Give a start and finish inside the USA and get the driving route (GeoJSON for a map), the cheapest fuel stops along it and the total fuel cost.\n\nAssumptions: vehicle range 500 miles, 10 miles per gallon, the trip starts with a full tank (that fuel is free), and fuel prices come from the provided fuel-prices CSV (loaded with `python manage.py load_stations`).\n\nRun the requests in order: 01 stores `map_url`, which request 12 opens. Request 02 should be served from cache with 0 external API calls.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "map_url",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "00 Health check",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Response time < 5000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+              "pm.test(\"service is ok and stations are loaded\", () => {",
+              "    pm.expect(body.status).to.eql(\"ok\");",
+              "    pm.expect(body.stations_loaded).to.be.above(0);",
+              "});",
+              "pm.test(\"ORS key is configured\", () => pm.expect(body.ors_configured).to.eql(true));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/health/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "health",
+            ""
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "01 Plan route - Chicago to Dallas",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Response time < 5000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+              "pm.test(\"total_fuel_cost is a number >= 0\", () => {",
+              "    pm.expect(body.total_fuel_cost).to.be.a(\"number\");",
+              "    pm.expect(body.total_fuel_cost).to.be.at.least(0);",
+              "});",
+              "// Each stop is rounded to cents/hundredths, so allow a little rounding drift per stop.",
+              "const tol = Math.max(0.05, 0.005 * (body.fuel_stops.length + 1));",
+              "pm.test(\"sum of stop costs equals total_fuel_cost\", () => {",
+              "    const sum = body.fuel_stops.reduce((a, s) => a + s.cost, 0);",
+              "    pm.expect(Math.abs(sum - body.total_fuel_cost)).to.be.below(tol);",
+              "});",
+              "pm.test(\"sum of stop gallons equals total_gallons_purchased\", () => {",
+              "    const sum = body.fuel_stops.reduce((a, s) => a + s.gallons, 0);",
+              "    pm.expect(Math.abs(sum - body.total_gallons_purchased)).to.be.below(tol);",
+              "});",
+              "pm.test(\"every stop has a positive price and a mile marker inside the route\", () => {",
+              "    body.fuel_stops.forEach(s => {",
+              "        pm.expect(s.price_per_gallon).to.be.above(0);",
+              "        pm.expect(s.mile_marker).to.be.above(0).and.below(body.total_distance_miles);",
+              "    });",
+              "});",
+              "pm.test(\"no leg between stops is longer than 500 miles\", () => {",
+              "    const marks = [0, ...body.fuel_stops.map(s => s.mile_marker), body.total_distance_miles];",
+              "    for (let i = 0; i < marks.length - 1; i++) {",
+              "        pm.expect(marks[i + 1] - marks[i]).to.be.at.most(500.5);",
+              "    }",
+              "});",
+              "pm.test(\"route is a GeoJSON FeatureCollection\", () => pm.expect(body.route.type).to.eql(\"FeatureCollection\"));",
+              "pm.test(\"map_url is present\", () => pm.expect(body.map_url).to.be.a(\"string\").and.not.empty);",
+              "console.log(\"meta:\", JSON.stringify(body.meta));",
+              "pm.collectionVariables.set(\"map_url\", body.map_url);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Chicago, IL\",\n  \"finish\": \"Dallas, TX\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/route/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ]
+        }
+      },
+      "response": [
+        {
+          "name": "200 OK - Chicago to Dallas (route trimmed)",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"start\": \"Chicago, IL\",\n  \"finish\": \"Dallas, TX\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/route/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "route",
+                ""
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\n  \"start\": {\n    \"query\": \"Chicago, IL\",\n    \"label\": \"Chicago, IL, USA\",\n    \"lat\": 41.87897,\n    \"lng\": -87.66063\n  },\n  \"finish\": {\n    \"query\": \"Dallas, TX\",\n    \"label\": \"Dallas, TX, USA\",\n    \"lat\": 32.73621,\n    \"lng\": -96.78436\n  },\n  \"total_distance_miles\": 971.0,\n  \"estimated_duration_hours\": 15.34,\n  \"total_gallons_purchased\": 47.1,\n  \"total_fuel_cost\": 135.95,\n  \"currency\": \"USD\",\n  \"vehicle\": {\n    \"range_miles\": 500.0,\n    \"mpg\": 10.0,\n    \"starts_with_full_tank\": true\n  },\n  \"fuel_stops\": [\n    {\n      \"order\": 1,\n      \"opis_id\": 69861,\n      \"name\": \"HUCKS FOOD & FUEL #379\",\n      \"address\": \"I-57, EXIT 53\",\n      \"city\": \"Marion\",\n      \"state\": \"IL\",\n      \"lat\": 37.73445,\n      \"lng\": -88.94116,\n      \"mile_marker\": 318.1,\n      \"off_route_miles\": 1.0,\n      \"price_per_gallon\": 2.929,\n      \"gallons\": 29.36,\n      \"cost\": 85.99,\n      \"fuel_on_arrival_miles\": 181.9\n    },\n    {\n      \"order\": 2,\n      \"opis_id\": 72594,\n      \"name\": \"Quiktrip #7900\",\n      \"address\": \"I-30 & FM-989\",\n      \"city\": \"Texarkana\",\n      \"state\": \"TX\",\n      \"lat\": 33.4492,\n      \"lng\": -94.08501,\n      \"mile_marker\": 793.6,\n      \"off_route_miles\": 0.6,\n      \"price_per_gallon\": 2.857,\n      \"gallons\": 1.19,\n      \"cost\": 3.39,\n      \"fuel_on_arrival_miles\": 0.0\n    },\n    {\n      \"order\": 3,\n      \"opis_id\": 68256,\n      \"name\": \"EXTRA MILE TRUCK STOP\",\n      \"address\": \"I-30 EXIT 208\",\n      \"city\": \"Hooks\",\n      \"state\": \"TX\",\n      \"lat\": 33.47069,\n      \"lng\": -94.28654,\n      \"mile_marker\": 805.5,\n      \"off_route_miles\": 0.4,\n      \"price_per_gallon\": 2.817,\n      \"gallons\": 12.14,\n      \"cost\": 34.19,\n      \"fuel_on_arrival_miles\": 0.0\n    },\n    {\n      \"order\": 4,\n      \"opis_id\": 68213,\n      \"name\": \"CADOO MILLS\",\n      \"address\": \"I-30/US-67, EXIT 87 & FM-1903\",\n      \"city\": \"Caddo Mills\",\n      \"state\": \"TX\",\n      \"lat\": 33.07454,\n      \"lng\": -96.22692,\n      \"mile_marker\": 926.8,\n      \"off_route_miles\": 3.5,\n      \"price_per_gallon\": 2.801,\n      \"gallons\": 4.42,\n      \"cost\": 12.38,\n      \"fuel_on_arrival_miles\": 0.0\n    }\n  ],\n  \"note\": null,\n  \"route\": {\n    \"type\": \"FeatureCollection\",\n    \"features\": [\n      {\n        \"type\": \"Feature\",\n        \"properties\": {\n          \"kind\": \"route\"\n        },\n        \"geometry\": {\n          \"type\": \"LineString\",\n          \"coordinates\": [\n            [\n              -87.66063,\n              41.87899\n            ],\n            [\n              -87.6556,\n              41.87553\n            ],\n            [\n              -87.64469,\n              41.86609\n            ]\n          ]\n        }\n      },\n      {\n        \"type\": \"Feature\",\n        \"properties\": {\n          \"kind\": \"start\",\n          \"name\": \"Chicago, IL, USA\"\n        },\n        \"geometry\": {\n          \"type\": \"Point\",\n          \"coordinates\": [\n            -87.66063,\n            41.87897\n          ]\n        }\n      },\n      {\n        \"type\": \"Feature\",\n        \"properties\": {\n          \"kind\": \"finish\",\n          \"name\": \"Dallas, TX, USA\"\n        },\n        \"geometry\": {\n          \"type\": \"Point\",\n          \"coordinates\": [\n            -96.78436,\n            32.73621\n          ]\n        }\n      },\n      {\n        \"type\": \"Feature\",\n        \"properties\": {\n          \"kind\": \"fuel_stop\",\n          \"order\": 1,\n          \"name\": \"HUCKS FOOD & FUEL #379\",\n          \"price\": 2.929,\n          \"gallons\": 29.36,\n          \"cost\": 85.99\n        },\n        \"geometry\": {\n          \"type\": \"Point\",\n          \"coordinates\": [\n            -88.94116,\n            37.73445\n          ]\n        }\n      },\n      {\n        \"type\": \"Feature\",\n        \"properties\": {\n          \"kind\": \"fuel_stop\",\n          \"order\": 2,\n          \"name\": \"Quiktrip #7900\",\n          \"price\": 2.857,\n          \"gallons\": 1.19,\n          \"cost\": 3.39\n        },\n        \"geometry\": {\n          \"type\": \"Point\",\n          \"coordinates\": [\n            -94.08501,\n            33.4492\n          ]\n        }\n      },\n      {\n        \"type\": \"Feature\",\n        \"properties\": {\n          \"kind\": \"fuel_stop\",\n          \"order\": 3,\n          \"name\": \"EXTRA MILE TRUCK STOP\",\n          \"price\": 2.817,\n          \"gallons\": 12.14,\n          \"cost\": 34.19\n        },\n        \"geometry\": {\n          \"type\": \"Point\",\n          \"coordinates\": [\n            -94.28654,\n            33.47069\n          ]\n        }\n      },\n      {\n        \"type\": \"Feature\",\n        \"properties\": {\n          \"kind\": \"fuel_stop\",\n          \"order\": 4,\n          \"name\": \"CADOO MILLS\",\n          \"price\": 2.801,\n          \"gallons\": 4.42,\n          \"cost\": 12.38\n        },\n        \"geometry\": {\n          \"type\": \"Point\",\n          \"coordinates\": [\n            -96.22692,\n            33.07454\n          ]\n        }\n      }\n    ]\n  },\n  \"meta\": {\n    \"corridor_miles_used\": 10.0,\n    \"stations_in_corridor\": 190,\n    \"route_points_returned\": 715,\n    \"external_api_calls\": 3,\n    \"cached\": false,\n    \"elapsed_ms\": 1443.1,\n    \"route_points_returned_note\": \"coordinates trimmed to 3 points in this example\"\n  },\n  \"map_url\": \"http://127.0.0.1:8000/map/?start=Chicago%2C+IL&finish=Dallas%2C+TX&corridor_miles=10.0\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "02 Same route again (cached)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Response time < 5000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+              "pm.test(\"total_fuel_cost is a number >= 0\", () => {",
+              "    pm.expect(body.total_fuel_cost).to.be.a(\"number\");",
+              "    pm.expect(body.total_fuel_cost).to.be.at.least(0);",
+              "});",
+              "// Each stop is rounded to cents/hundredths, so allow a little rounding drift per stop.",
+              "const tol = Math.max(0.05, 0.005 * (body.fuel_stops.length + 1));",
+              "pm.test(\"sum of stop costs equals total_fuel_cost\", () => {",
+              "    const sum = body.fuel_stops.reduce((a, s) => a + s.cost, 0);",
+              "    pm.expect(Math.abs(sum - body.total_fuel_cost)).to.be.below(tol);",
+              "});",
+              "pm.test(\"sum of stop gallons equals total_gallons_purchased\", () => {",
+              "    const sum = body.fuel_stops.reduce((a, s) => a + s.gallons, 0);",
+              "    pm.expect(Math.abs(sum - body.total_gallons_purchased)).to.be.below(tol);",
+              "});",
+              "pm.test(\"every stop has a positive price and a mile marker inside the route\", () => {",
+              "    body.fuel_stops.forEach(s => {",
+              "        pm.expect(s.price_per_gallon).to.be.above(0);",
+              "        pm.expect(s.mile_marker).to.be.above(0).and.below(body.total_distance_miles);",
+              "    });",
+              "});",
+              "pm.test(\"no leg between stops is longer than 500 miles\", () => {",
+              "    const marks = [0, ...body.fuel_stops.map(s => s.mile_marker), body.total_distance_miles];",
+              "    for (let i = 0; i < marks.length - 1; i++) {",
+              "        pm.expect(marks[i + 1] - marks[i]).to.be.at.most(500.5);",
+              "    }",
+              "});",
+              "pm.test(\"route is a GeoJSON FeatureCollection\", () => pm.expect(body.route.type).to.eql(\"FeatureCollection\"));",
+              "pm.test(\"map_url is present\", () => pm.expect(body.map_url).to.be.a(\"string\").and.not.empty);",
+              "console.log(\"meta:\", JSON.stringify(body.meta));",
+              "pm.test(\"served from cache with 0 external API calls\", () => {",
+              "    pm.expect(body.meta.cached).to.eql(true);",
+              "    pm.expect(body.meta.external_api_calls).to.eql(0);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Chicago, IL\",\n  \"finish\": \"Dallas, TX\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/route/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "03 Coordinates input (1 API call)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Response time < 5000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+              "pm.test(\"total_fuel_cost is a number >= 0\", () => {",
+              "    pm.expect(body.total_fuel_cost).to.be.a(\"number\");",
+              "    pm.expect(body.total_fuel_cost).to.be.at.least(0);",
+              "});",
+              "// Each stop is rounded to cents/hundredths, so allow a little rounding drift per stop.",
+              "const tol = Math.max(0.05, 0.005 * (body.fuel_stops.length + 1));",
+              "pm.test(\"sum of stop costs equals total_fuel_cost\", () => {",
+              "    const sum = body.fuel_stops.reduce((a, s) => a + s.cost, 0);",
+              "    pm.expect(Math.abs(sum - body.total_fuel_cost)).to.be.below(tol);",
+              "});",
+              "pm.test(\"sum of stop gallons equals total_gallons_purchased\", () => {",
+              "    const sum = body.fuel_stops.reduce((a, s) => a + s.gallons, 0);",
+              "    pm.expect(Math.abs(sum - body.total_gallons_purchased)).to.be.below(tol);",
+              "});",
+              "pm.test(\"every stop has a positive price and a mile marker inside the route\", () => {",
+              "    body.fuel_stops.forEach(s => {",
+              "        pm.expect(s.price_per_gallon).to.be.above(0);",
+              "        pm.expect(s.mile_marker).to.be.above(0).and.below(body.total_distance_miles);",
+              "    });",
+              "});",
+              "pm.test(\"no leg between stops is longer than 500 miles\", () => {",
+              "    const marks = [0, ...body.fuel_stops.map(s => s.mile_marker), body.total_distance_miles];",
+              "    for (let i = 0; i < marks.length - 1; i++) {",
+              "        pm.expect(marks[i + 1] - marks[i]).to.be.at.most(500.5);",
+              "    }",
+              "});",
+              "pm.test(\"route is a GeoJSON FeatureCollection\", () => pm.expect(body.route.type).to.eql(\"FeatureCollection\"));",
+              "pm.test(\"map_url is present\", () => pm.expect(body.map_url).to.be.a(\"string\").and.not.empty);",
+              "console.log(\"meta:\", JSON.stringify(body.meta));",
+              "pm.test(\"coordinates need at most 1 external API call\", () => pm.expect(body.meta.external_api_calls).to.be.at.most(1));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"41.8781,-87.6298\",\n  \"finish\": \"32.7767,-96.7970\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/route/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "04 Long route - New York to Los Angeles",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Response time < 5000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+              "pm.test(\"total_fuel_cost is a number >= 0\", () => {",
+              "    pm.expect(body.total_fuel_cost).to.be.a(\"number\");",
+              "    pm.expect(body.total_fuel_cost).to.be.at.least(0);",
+              "});",
+              "// Each stop is rounded to cents/hundredths, so allow a little rounding drift per stop.",
+              "const tol = Math.max(0.05, 0.005 * (body.fuel_stops.length + 1));",
+              "pm.test(\"sum of stop costs equals total_fuel_cost\", () => {",
+              "    const sum = body.fuel_stops.reduce((a, s) => a + s.cost, 0);",
+              "    pm.expect(Math.abs(sum - body.total_fuel_cost)).to.be.below(tol);",
+              "});",
+              "pm.test(\"sum of stop gallons equals total_gallons_purchased\", () => {",
+              "    const sum = body.fuel_stops.reduce((a, s) => a + s.gallons, 0);",
+              "    pm.expect(Math.abs(sum - body.total_gallons_purchased)).to.be.below(tol);",
+              "});",
+              "pm.test(\"every stop has a positive price and a mile marker inside the route\", () => {",
+              "    body.fuel_stops.forEach(s => {",
+              "        pm.expect(s.price_per_gallon).to.be.above(0);",
+              "        pm.expect(s.mile_marker).to.be.above(0).and.below(body.total_distance_miles);",
+              "    });",
+              "});",
+              "pm.test(\"no leg between stops is longer than 500 miles\", () => {",
+              "    const marks = [0, ...body.fuel_stops.map(s => s.mile_marker), body.total_distance_miles];",
+              "    for (let i = 0; i < marks.length - 1; i++) {",
+              "        pm.expect(marks[i + 1] - marks[i]).to.be.at.most(500.5);",
+              "    }",
+              "});",
+              "pm.test(\"route is a GeoJSON FeatureCollection\", () => pm.expect(body.route.type).to.eql(\"FeatureCollection\"));",
+              "pm.test(\"map_url is present\", () => pm.expect(body.map_url).to.be.a(\"string\").and.not.empty);",
+              "console.log(\"meta:\", JSON.stringify(body.meta));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"New York, NY\",\n  \"finish\": \"Los Angeles, CA\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/route/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "05 Short route - no stop needed",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Response time < 5000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+              "pm.test(\"total_fuel_cost is a number >= 0\", () => {",
+              "    pm.expect(body.total_fuel_cost).to.be.a(\"number\");",
+              "    pm.expect(body.total_fuel_cost).to.be.at.least(0);",
+              "});",
+              "// Each stop is rounded to cents/hundredths, so allow a little rounding drift per stop.",
+              "const tol = Math.max(0.05, 0.005 * (body.fuel_stops.length + 1));",
+              "pm.test(\"sum of stop costs equals total_fuel_cost\", () => {",
+              "    const sum = body.fuel_stops.reduce((a, s) => a + s.cost, 0);",
+              "    pm.expect(Math.abs(sum - body.total_fuel_cost)).to.be.below(tol);",
+              "});",
+              "pm.test(\"sum of stop gallons equals total_gallons_purchased\", () => {",
+              "    const sum = body.fuel_stops.reduce((a, s) => a + s.gallons, 0);",
+              "    pm.expect(Math.abs(sum - body.total_gallons_purchased)).to.be.below(tol);",
+              "});",
+              "pm.test(\"every stop has a positive price and a mile marker inside the route\", () => {",
+              "    body.fuel_stops.forEach(s => {",
+              "        pm.expect(s.price_per_gallon).to.be.above(0);",
+              "        pm.expect(s.mile_marker).to.be.above(0).and.below(body.total_distance_miles);",
+              "    });",
+              "});",
+              "pm.test(\"no leg between stops is longer than 500 miles\", () => {",
+              "    const marks = [0, ...body.fuel_stops.map(s => s.mile_marker), body.total_distance_miles];",
+              "    for (let i = 0; i < marks.length - 1; i++) {",
+              "        pm.expect(marks[i + 1] - marks[i]).to.be.at.most(500.5);",
+              "    }",
+              "});",
+              "pm.test(\"route is a GeoJSON FeatureCollection\", () => pm.expect(body.route.type).to.eql(\"FeatureCollection\"));",
+              "pm.test(\"map_url is present\", () => pm.expect(body.map_url).to.be.a(\"string\").and.not.empty);",
+              "console.log(\"meta:\", JSON.stringify(body.meta));",
+              "pm.test(\"no fuel stop needed\", () => {",
+              "    pm.expect(body.fuel_stops).to.be.an(\"array\").that.is.empty;",
+              "    pm.expect(body.total_fuel_cost).to.eql(0);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Houston, TX\",\n  \"finish\": \"Austin, TX\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/route/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "06 Custom corridor (20 miles)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Response time < 5000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+              "pm.test(\"total_fuel_cost is a number >= 0\", () => {",
+              "    pm.expect(body.total_fuel_cost).to.be.a(\"number\");",
+              "    pm.expect(body.total_fuel_cost).to.be.at.least(0);",
+              "});",
+              "// Each stop is rounded to cents/hundredths, so allow a little rounding drift per stop.",
+              "const tol = Math.max(0.05, 0.005 * (body.fuel_stops.length + 1));",
+              "pm.test(\"sum of stop costs equals total_fuel_cost\", () => {",
+              "    const sum = body.fuel_stops.reduce((a, s) => a + s.cost, 0);",
+              "    pm.expect(Math.abs(sum - body.total_fuel_cost)).to.be.below(tol);",
+              "});",
+              "pm.test(\"sum of stop gallons equals total_gallons_purchased\", () => {",
+              "    const sum = body.fuel_stops.reduce((a, s) => a + s.gallons, 0);",
+              "    pm.expect(Math.abs(sum - body.total_gallons_purchased)).to.be.below(tol);",
+              "});",
+              "pm.test(\"every stop has a positive price and a mile marker inside the route\", () => {",
+              "    body.fuel_stops.forEach(s => {",
+              "        pm.expect(s.price_per_gallon).to.be.above(0);",
+              "        pm.expect(s.mile_marker).to.be.above(0).and.below(body.total_distance_miles);",
+              "    });",
+              "});",
+              "pm.test(\"no leg between stops is longer than 500 miles\", () => {",
+              "    const marks = [0, ...body.fuel_stops.map(s => s.mile_marker), body.total_distance_miles];",
+              "    for (let i = 0; i < marks.length - 1; i++) {",
+              "        pm.expect(marks[i + 1] - marks[i]).to.be.at.most(500.5);",
+              "    }",
+              "});",
+              "pm.test(\"route is a GeoJSON FeatureCollection\", () => pm.expect(body.route.type).to.eql(\"FeatureCollection\"));",
+              "pm.test(\"map_url is present\", () => pm.expect(body.map_url).to.be.a(\"string\").and.not.empty);",
+              "console.log(\"meta:\", JSON.stringify(body.meta));",
+              "pm.test(\"corridor used is at least the requested 20 miles\", () => pm.expect(body.meta.corridor_miles_used).to.be.at.least(20));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Denver, CO\",\n  \"finish\": \"Chicago, IL\",\n  \"corridor_miles\": 20\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/route/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Errors",
+      "item": [
+        {
+          "name": "07 Missing finish -> 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"Status code is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Response time < 5000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test(\"error code is invalid_request\", () => pm.expect(body.error).to.eql(\"invalid_request\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"start\": \"Chicago, IL\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/route/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "route",
+                ""
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "08 Outside USA -> 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"Status code is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Response time < 5000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test(\"error code is location_outside_usa\", () => pm.expect(body.error).to.eql(\"location_outside_usa\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"start\": \"Toronto, ON\",\n  \"finish\": \"Chicago, IL\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/route/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "route",
+                ""
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "09 Invalid corridor -> 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"Status code is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Response time < 5000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test(\"error code is invalid_request\", () => pm.expect(body.error).to.eql(\"invalid_request\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"start\": \"Chicago, IL\",\n  \"finish\": \"Dallas, TX\",\n  \"corridor_miles\": 100\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/route/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "route",
+                ""
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "10 Unknown place -> 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"Status code is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Response time < 5000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test(\"error code is location_not_found\", () => pm.expect(body.error).to.eql(\"location_not_found\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"start\": \"Qwxzzy Nowhere\",\n  \"finish\": \"Dallas, TX\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/route/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "route",
+                ""
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "11 Same start and finish -> 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"Status code is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Response time < 5000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test(\"error code is invalid_location\", () => pm.expect(body.error).to.eql(\"invalid_location\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"start\": \"Chicago, IL\",\n  \"finish\": \"Chicago, IL\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/route/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "route",
+                ""
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "12 Map page (open in browser)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Response time < 5000 ms\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+              "pm.test(\"page contains the Leaflet map\", () => pm.expect(pm.response.text().toLowerCase()).to.include(\"leaflet\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{map_url}}",
+          "host": [
+            "{{map_url}}"
+          ]
+        },
+        "description": "Run request 01 first: it saves map_url. Open the URL in a browser to see the route and fuel stops on a map."
+      },
+      "response": []
+    }
+  ]
+}
