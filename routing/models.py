@@ -1,3 +1,5 @@
+"""Database models: the cleaned, geocoded fuel stations."""
+
 from django.db import models
 
 

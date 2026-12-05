@@ -1,3 +1,5 @@
+"""Django admin registration for fuel stations."""
+
 from django.contrib import admin
 
 from .models import FuelStation

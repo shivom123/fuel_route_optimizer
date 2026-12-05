@@ -1,4 +1,5 @@
 """Orchestrates a route request: resolve places, route, find stations, plan fuel."""
+
 import copy
 import hashlib
 import re
@@ -12,12 +13,19 @@ from django.core.cache import cache
 from . import geo
 from .optimizer import NoReachableStationError, plan_fuel_stops
 from .ors_client import (
-    ORSConfigError, ORSError, ORSNotFound, ORSQuotaExceeded, ORSRouteError,
-    ORSUnavailable, get_ors_client,
+    ORSClient,
+    ORSConfigError,
+    ORSError,
+    ORSNotFound,
+    ORSQuotaExceeded,
+    ORSRouteError,
+    ORSUnavailable,
+    get_ors_client,
 )
-from .station_index import get_station_index
+from .station_index import StationIndex, get_station_index
 
 SAME_POINT_MILES = 0.1
+ROUTE_SAMPLE_MILES = 1.0  # spacing of the route line returned to clients and the station search
 # Geocoding is restricted to the US, so "Toronto, ON" would quietly match
 # Toronto, Ohio. Reject text that ends in a Canadian province code or country.
 NON_US_SUFFIX = re.compile(
@@ -85,13 +93,17 @@ def _digest(*parts: Any) -> str:
 def _translate_ors_error(exc: ORSError, query: str | None = None) -> PlannerError:
     """The single place ORS failures become planner errors."""
     if isinstance(exc, ORSNotFound):
-        return LocationNotFoundError(f"Could not find a location for '{query}'." if query else str(exc))
+        return LocationNotFoundError(
+            f"Could not find a location for '{query}'." if query else str(exc)
+        )
     if isinstance(exc, ORSRouteError):
         return RouteNotPossibleError(f"No drivable route found: {exc}")
     if isinstance(exc, ORSQuotaExceeded):
         return RoutingQuotaError("The routing service quota was exceeded. Try again later.")
     if isinstance(exc, ORSUnavailable):
-        return RoutingUnavailableError("The routing service is temporarily unavailable. Try again shortly.")
+        return RoutingUnavailableError(
+            "The routing service is temporarily unavailable. Try again shortly."
+        )
     if isinstance(exc, ORSConfigError):
         return RoutingConfigError("Routing is not configured on the server.")  # never leak details
     return RoutingUnavailableError("The routing service failed.")
@@ -107,18 +119,22 @@ class RoutePlanner:
         self._index = index
 
     @property
-    def client(self):
+    def client(self) -> ORSClient:
+        """The injected client, or the shared one from settings."""
         return self._client or get_ors_client()
 
     @property
-    def index(self):
+    def index(self) -> StationIndex:
+        """The injected index, or the shared one loaded from the DB."""
         return self._index if self._index is not None else get_station_index()
 
     def plan(self, start: str, finish: str, corridor_miles: float) -> dict:
         """Return the full route + fuel plan response for a start/finish pair."""
         t0 = time.perf_counter()
         calls = [0]
-        elapsed = lambda: round((time.perf_counter() - t0) * 1000, 1)
+
+        def elapsed() -> float:
+            return round((time.perf_counter() - t0) * 1000, 1)
 
         plan_key = "plan:v1:" + _digest(_normalize(start), _normalize(finish), corridor_miles)
         cached = cache.get(plan_key)
@@ -129,15 +145,22 @@ class RoutePlanner:
 
         index = self.index
         if len(index) == 0:
-            raise StationsNotLoadedError("No fuel stations are loaded. Run: python manage.py load_stations")
+            raise StationsNotLoadedError(
+                "No fuel stations are loaded. Run: python manage.py load_stations"
+            )
 
         try:
             origin = self._resolve_location(start, calls)
             destination = self._resolve_location(finish, calls)
-            if geo.haversine_miles(origin.lat, origin.lng, destination.lat, destination.lng) < SAME_POINT_MILES:
+            if (
+                geo.haversine_miles(origin.lat, origin.lng, destination.lat, destination.lng)
+                < SAME_POINT_MILES
+            ):
                 raise InvalidLocationError("Start and finish are the same place.")
             calls[0] += 1
-            route = self.client.directions((origin.lat, origin.lng), (destination.lat, destination.lng))
+            route = self.client.directions(
+                (origin.lat, origin.lng), (destination.lat, destination.lng)
+            )
         except ORSError as exc:
             raise _translate_ors_error(exc) from exc
 
@@ -156,14 +179,19 @@ class RoutePlanner:
             stations = index.stations_near_route(route.points, cum, used)
             try:
                 plan = plan_fuel_stops(
-                    stations, route.distance_miles, settings.VEHICLE_RANGE_MILES, settings.VEHICLE_MPG
+                    stations,
+                    route.distance_miles,
+                    settings.VEHICLE_RANGE_MILES,
+                    settings.VEHICLE_MPG,
                 )
                 return stations, plan, used
             except NoReachableStationError as exc:
                 if attempt == 0 and used < settings.MAX_CORRIDOR_MILES:
                     used = settings.MAX_CORRIDOR_MILES
                     continue
-                raise NoFuelCoverageError(f"{exc} (searched {used:g} miles either side of the route)") from exc
+                raise NoFuelCoverageError(
+                    f"{exc} (searched {used:g} miles either side of the route)"
+                ) from exc
 
     def _resolve_location(self, text: str, calls: list) -> ResolvedLocation:
         try:
@@ -175,7 +203,9 @@ class RoutePlanner:
             label = f"{lat:.5f}, {lng:.5f}"
         else:
             if NON_US_SUFFIX.search(text):
-                raise LocationOutsideUSAError(f"'{text}' is outside the USA. Only US locations are supported.")
+                raise LocationOutsideUSAError(
+                    f"'{text}' is outside the USA. Only US locations are supported."
+                )
             key = "geo:v1:" + _digest(_normalize(text))
             hit = cache.get(key)
             if hit is None:
@@ -188,35 +218,68 @@ class RoutePlanner:
                 cache.set(key, hit, settings.GEOCODE_CACHE_SECONDS)
             label, lat, lng = hit["label"], hit["lat"], hit["lng"]
         if not geo.is_in_usa(lat, lng):
-            raise LocationOutsideUSAError(f"'{text}' is outside the USA. Only US locations are supported.")
+            raise LocationOutsideUSAError(
+                f"'{text}' is outside the USA. Only US locations are supported."
+            )
         return ResolvedLocation(text, label, lat, lng)
 
-    def _build_response(self, origin, destination, route, cum, stations, plan, corridor_used) -> dict:
-        idx = geo.sample_indices(cum, 1.0)
+    def _build_response(
+        self, origin, destination, route, cum, stations, plan, corridor_used
+    ) -> dict:
+        idx = geo.sample_indices(cum, ROUTE_SAMPLE_MILES)
         line = [[round(float(lng), 5), round(float(lat), 5)] for lat, lng in route.points[idx]]
 
         def place(loc: ResolvedLocation) -> dict:
             return {"query": loc.query, "label": loc.label, **_round_point(loc.lat, loc.lng)}
 
-        stops, features = [], [
-            {"type": "Feature", "properties": {"kind": "route"}, "geometry": {"type": "LineString", "coordinates": line}},
-            self._point_feature(origin.lat, origin.lng, {"kind": "start", "name": origin.label}),
-            self._point_feature(destination.lat, destination.lng, {"kind": "finish", "name": destination.label}),
-        ]
+        stops, features = (
+            [],
+            [
+                {
+                    "type": "Feature",
+                    "properties": {"kind": "route"},
+                    "geometry": {"type": "LineString", "coordinates": line},
+                },
+                self._point_feature(
+                    origin.lat, origin.lng, {"kind": "start", "name": origin.label}
+                ),
+                self._point_feature(
+                    destination.lat, destination.lng, {"kind": "finish", "name": destination.label}
+                ),
+            ],
+        )
         for order, stop in enumerate(plan.stops, start=1):
             st = stop.station
             item = {
-                "order": order, "opis_id": st.opis_id, "name": st.name, "address": st.address,
-                "city": st.city, "state": st.state, **_round_point(st.lat, st.lng),
-                "mile_marker": round(stop.mile_marker, 1), "off_route_miles": round(st.off_route_miles, 1),
-                "price_per_gallon": round(stop.price, 3), "gallons": round(stop.gallons, 2),
-                "cost": round(stop.cost, 2), "fuel_on_arrival_miles": round(stop.fuel_on_arrival_miles, 1),
+                "order": order,
+                "opis_id": st.opis_id,
+                "name": st.name,
+                "address": st.address,
+                "city": st.city,
+                "state": st.state,
+                **_round_point(st.lat, st.lng),
+                "mile_marker": round(stop.mile_marker, 1),
+                "off_route_miles": round(st.off_route_miles, 1),
+                "price_per_gallon": round(stop.price, 3),
+                "gallons": round(stop.gallons, 2),
+                "cost": round(stop.cost, 2),
+                "fuel_on_arrival_miles": round(stop.fuel_on_arrival_miles, 1),
             }
             stops.append(item)
-            features.append(self._point_feature(st.lat, st.lng, {
-                "kind": "fuel_stop", "order": order, "name": st.name,
-                "price": item["price_per_gallon"], "gallons": item["gallons"], "cost": item["cost"],
-            }))
+            features.append(
+                self._point_feature(
+                    st.lat,
+                    st.lng,
+                    {
+                        "kind": "fuel_stop",
+                        "order": order,
+                        "name": st.name,
+                        "price": item["price_per_gallon"],
+                        "gallons": item["gallons"],
+                        "cost": item["cost"],
+                    },
+                )
+            )
         return {
             "start": place(origin),
             "finish": place(destination),
@@ -226,7 +289,8 @@ class RoutePlanner:
             "total_fuel_cost": round(plan.total_cost, 2),
             "currency": "USD",
             "vehicle": {
-                "range_miles": settings.VEHICLE_RANGE_MILES, "mpg": settings.VEHICLE_MPG,
+                "range_miles": settings.VEHICLE_RANGE_MILES,
+                "mpg": settings.VEHICLE_MPG,
                 "starts_with_full_tank": True,
             },
             "fuel_stops": stops,
@@ -242,7 +306,8 @@ class RoutePlanner:
     @staticmethod
     def _point_feature(lat: float, lng: float, properties: dict) -> dict:
         return {
-            "type": "Feature", "properties": properties,
+            "type": "Feature",
+            "properties": properties,
             "geometry": {"type": "Point", "coordinates": [round(lng, 5), round(lat, 5)]},
         }
 

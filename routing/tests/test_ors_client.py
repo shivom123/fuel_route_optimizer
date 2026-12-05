@@ -1,3 +1,5 @@
+"""Tests for the OpenRouteService client with a mocked session."""
+
 from unittest import mock
 
 import numpy as np
@@ -6,8 +8,14 @@ import requests
 from django.test import SimpleTestCase
 
 from routing.services.ors_client import (
-    GeocodeResult, ORSClient, ORSConfigError, ORSNotFound, ORSQuotaExceeded,
-    ORSRouteError, ORSUnavailable, RouteResult,
+    GeocodeResult,
+    ORSClient,
+    ORSConfigError,
+    ORSNotFound,
+    ORSQuotaExceeded,
+    ORSRouteError,
+    ORSUnavailable,
+    RouteResult,
 )
 
 KEY = "eyJSECRETKEYVALUE123"
@@ -46,8 +54,14 @@ class ORSClientTests(SimpleTestCase):
         self.assertNotIn(KEY, repr(args) + repr(kwargs))
 
     def test_geocode_success_flips_lon_lat(self):
-        body = {"features": [{"geometry": {"coordinates": [-87.66, 41.88]},
-                              "properties": {"label": "Chicago, IL, USA"}}]}
+        body = {
+            "features": [
+                {
+                    "geometry": {"coordinates": [-87.66, 41.88]},
+                    "properties": {"label": "Chicago, IL, USA"},
+                }
+            ]
+        }
         client, session = self.make(fake_response(body=body))
         result = client.geocode("Chicago, IL")
         self.assertEqual(result, GeocodeResult("Chicago, IL, USA", 41.88, -87.66))
@@ -62,8 +76,14 @@ class ORSClientTests(SimpleTestCase):
 
     def test_directions_success(self):
         pts = [(41.8781, -87.6298), (40.0, -90.0), (32.7767, -96.797)]
-        body = {"routes": [{"summary": {"distance": 968.2, "duration": 54720},
-                            "geometry": polyline.encode(pts)}]}
+        body = {
+            "routes": [
+                {
+                    "summary": {"distance": 968.2, "duration": 54720},
+                    "geometry": polyline.encode(pts),
+                }
+            ]
+        }
         client, session = self.make(fake_response(body=body))
         route = client.directions((41.8781, -87.6298), (32.7767, -96.797))
         self.assertIsInstance(route, RouteResult)
@@ -77,17 +97,23 @@ class ORSClientTests(SimpleTestCase):
         self.assertEqual(sent["radiuses"], [5000, 5000])  # snap off-road city centroids to a road
 
     def test_status_mapping(self):
-        cases = [(401, {}, ORSConfigError), (429, {}, ORSQuotaExceeded),
-                 (403, {"error": "Quota exceeded"}, ORSQuotaExceeded),
-                 (403, {"error": "Access denied"}, ORSConfigError),
-                 (502, {}, ORSUnavailable), (500, {}, ORSUnavailable)]
+        cases = [
+            (401, {}, ORSConfigError),
+            (429, {}, ORSQuotaExceeded),
+            (403, {"error": "Quota exceeded"}, ORSQuotaExceeded),
+            (403, {"error": "Access denied"}, ORSConfigError),
+            (502, {}, ORSUnavailable),
+            (500, {}, ORSUnavailable),
+        ]
         for status, body, expected in cases:
             client, _ = self.make(fake_response(status, body))
             with self.assertRaises(expected, msg=f"HTTP {status}"):
                 client.directions((1, 1), (2, 2))
 
     def test_route_error_keeps_ors_message(self):
-        body = {"error": {"code": 2010, "message": "Could not find routable point within 350.0 meters"}}
+        body = {
+            "error": {"code": 2010, "message": "Could not find routable point within 350.0 meters"}
+        }
         client, _ = self.make(fake_response(404, body))
         with self.assertRaises(ORSRouteError) as ctx:
             client.directions((1, 1), (2, 2))
@@ -107,9 +133,11 @@ class ORSClientTests(SimpleTestCase):
 
     def test_key_never_logged(self):
         client, _ = self.make(fake_response(401, {"error": f"bad key {KEY}"}))
-        with self.assertLogs("routing.services.ors_client", level="INFO") as logs:
-            with self.assertRaises(ORSConfigError):
-                client.geocode("x")
+        with (
+            self.assertLogs("routing.services.ors_client", level="INFO") as logs,
+            self.assertRaises(ORSConfigError),
+        ):
+            client.geocode("x")
         joined = "\n".join(logs.output)
         self.assertNotIn(KEY, joined)
         self.assertIn("401", joined)

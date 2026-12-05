@@ -3,8 +3,10 @@
 Fuel is tracked in miles of range. The trip starts with a full tank, which is
 free; the start is a virtual node (mile 0, price 0).
 """
+
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any
 
 EPS = 1e-6
 
@@ -87,5 +89,9 @@ def plan_fuel_stops(
 
     total_gallons = sum(s.gallons for s in stops)
     total_cost = sum(s.cost for s in stops)
-    note = "Route is within the vehicle range; no fuel stop needed." if total_miles <= range_miles + EPS else None
+    note = (
+        "Route is within the vehicle range; no fuel stop needed."
+        if total_miles <= range_miles + EPS
+        else None
+    )
     return FuelPlan(stops, float(total_miles), total_gallons, total_cost, note)

@@ -1,3 +1,5 @@
+"""API and map page tests with a fake ORS client (no network)."""
+
 from unittest import mock
 
 import numpy as np
@@ -7,14 +9,19 @@ from rest_framework.test import APIClient
 
 from routing.services import geo
 from routing.services.ors_client import (
-    GeocodeResult, ORSConfigError, ORSNotFound, ORSQuotaExceeded, ORSUnavailable, RouteResult,
+    GeocodeResult,
+    ORSConfigError,
+    ORSNotFound,
+    ORSQuotaExceeded,
+    ORSUnavailable,
+    RouteResult,
 )
 from routing.services.station_index import StationIndex
 
 PLACES = {  # all on lat 40 so distances are easy to reason about
     "alpha, xx": (40.0, -100.0),
-    "beta, yy": (40.0, -88.0),    # ~636 miles east of alpha
-    "gamma, zz": (40.0, -95.0),   # ~265 miles east of alpha
+    "beta, yy": (40.0, -88.0),  # ~636 miles east of alpha
+    "gamma, zz": (40.0, -95.0),  # ~265 miles east of alpha
 }
 
 
@@ -34,7 +41,7 @@ class FakeORS:
         try:
             lat, lng = PLACES[" ".join(text.lower().split())]
         except KeyError:
-            raise ORSNotFound(f"No location found for '{text}'.")
+            raise ORSNotFound(f"No location found for '{text}'.") from None
         return GeocodeResult(text.title(), lat, lng)
 
     def directions(self, start, end):
@@ -53,12 +60,22 @@ class FakeORS:
 
 
 def station(opis_id, lng, lat_offset_miles=2.0, price=3.0):
-    return (opis_id, f"Station {opis_id}", "1 Main St", "Townsville", "NE",
-            40.0 + lat_offset_miles / 69.05, lng, price)
+    return (
+        opis_id,
+        f"Station {opis_id}",
+        "1 Main St",
+        "Townsville",
+        "NE",
+        40.0 + lat_offset_miles / 69.05,
+        lng,
+        price,
+    )
 
 
 def corridor_stations():
-    return StationIndex([station(1, -97.0, price=3.4), station(2, -94.0, price=3.1), station(3, -91.0, price=3.3)])
+    return StationIndex(
+        [station(1, -97.0, price=3.4), station(2, -94.0, price=3.1), station(3, -91.0, price=3.3)]
+    )
 
 
 class ApiTestCase(TestCase):
@@ -68,8 +85,12 @@ class ApiTestCase(TestCase):
         self.fake = FakeORS()
         self.index = corridor_stations()
         patches = [
-            mock.patch("routing.services.route_planner.get_ors_client", side_effect=lambda: self.fake),
-            mock.patch("routing.services.route_planner.get_station_index", side_effect=lambda: self.index),
+            mock.patch(
+                "routing.services.route_planner.get_ors_client", side_effect=lambda: self.fake
+            ),
+            mock.patch(
+                "routing.services.route_planner.get_station_index", side_effect=lambda: self.index
+            ),
             mock.patch("routing.views.get_station_index", side_effect=lambda: self.index),
         ]
         for p in patches:
@@ -77,7 +98,9 @@ class ApiTestCase(TestCase):
             self.addCleanup(p.stop)
 
     def post(self, start="Alpha, XX", finish="Beta, YY", **extra):
-        return self.client_api.post("/api/route/", {"start": start, "finish": finish, **extra}, format="json")
+        return self.client_api.post(
+            "/api/route/", {"start": start, "finish": finish, **extra}, format="json"
+        )
 
 
 class RoutePlanApiTests(ApiTestCase):
@@ -85,9 +108,21 @@ class RoutePlanApiTests(ApiTestCase):
         response = self.post()
         self.assertEqual(response.status_code, 200)
         body = response.json()
-        for key in ("start", "finish", "total_distance_miles", "estimated_duration_hours",
-                    "total_gallons_purchased", "total_fuel_cost", "currency", "vehicle", "fuel_stops",
-                    "note", "route", "meta", "map_url"):
+        for key in (
+            "start",
+            "finish",
+            "total_distance_miles",
+            "estimated_duration_hours",
+            "total_gallons_purchased",
+            "total_fuel_cost",
+            "currency",
+            "vehicle",
+            "fuel_stops",
+            "note",
+            "route",
+            "meta",
+            "map_url",
+        ):
             self.assertIn(key, body)
         self.assertEqual(body["route"]["type"], "FeatureCollection")
         kinds = [f["properties"]["kind"] for f in body["route"]["features"]]
@@ -143,7 +178,11 @@ class RoutePlanApiTests(ApiTestCase):
     def test_canadian_province_text_is_rejected_without_geocoding(self):
         for text in ("Toronto, ON", "Vancouver BC", "Ottawa, Canada"):
             response = self.post(text, "Beta, YY")
-            self.assertEqual((response.status_code, response.json()["error"]), (400, "location_outside_usa"), text)
+            self.assertEqual(
+                (response.status_code, response.json()["error"]),
+                (400, "location_outside_usa"),
+                text,
+            )
         self.assertEqual(self.fake.total_calls, 0)
 
     def test_invalid_coordinates_and_same_place(self):
@@ -153,10 +192,14 @@ class RoutePlanApiTests(ApiTestCase):
 
     def test_location_not_found(self):
         response = self.post("Nowhere, QQ", "Beta, YY")
-        self.assertEqual((response.status_code, response.json()["error"]), (400, "location_not_found"))
+        self.assertEqual(
+            (response.status_code, response.json()["error"]), (400, "location_not_found")
+        )
 
     def test_wider_corridor_used_when_needed(self):
-        self.index = StationIndex([station(1, -97.0, 18), station(2, -94.0, 18), station(3, -91.0, 18)])
+        self.index = StationIndex(
+            [station(1, -97.0, 18), station(2, -94.0, 18), station(3, -91.0, 18)]
+        )
         response = self.post()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["meta"]["corridor_miles_used"], 25)
@@ -164,12 +207,16 @@ class RoutePlanApiTests(ApiTestCase):
     def test_no_coverage(self):
         self.index = StationIndex([(1, "Far", "x", "Faraway", "TX", 30.0, -95.0, 3.0)])
         response = self.post()
-        self.assertEqual((response.status_code, response.json()["error"]), (422, "no_fuel_coverage"))
+        self.assertEqual(
+            (response.status_code, response.json()["error"]), (422, "no_fuel_coverage")
+        )
 
     def test_stations_not_loaded(self):
         self.index = StationIndex([])
         response = self.post()
-        self.assertEqual((response.status_code, response.json()["error"]), (503, "stations_not_loaded"))
+        self.assertEqual(
+            (response.status_code, response.json()["error"]), (503, "stations_not_loaded")
+        )
 
     def test_ors_failures_map_to_statuses(self):
         cases = [
