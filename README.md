@@ -1,5 +1,7 @@
 # Fuel Route Optimizer
 
+[![CI](https://github.com/shivom123/fuel_route_optimizer/actions/workflows/ci.yml/badge.svg)](https://github.com/shivom123/fuel_route_optimizer/actions/workflows/ci.yml)
+
 A Django REST API that takes a start and a finish inside the USA and returns the driving route, the
 cheapest places to buy fuel along it, and the total fuel cost. The vehicle has a 500 mile range, does
 10 miles per gallon and starts with a full tank. Fuel prices come from the provided CSV. A built-in
@@ -15,12 +17,15 @@ Leaflet page draws the route and the stops on a map.
 - Total fuel cost and gallons bought, with a stop-by-stop breakdown.
 - 1 to 3 external API calls per request (1 for coordinates, up to 3 for place names, 0 when cached).
 - Plan and geocode caching, so repeated requests are answered in a few milliseconds.
-- Postman collection with automated checks, runnable with newman.
+- Interactive API docs (Swagger UI at `/api/docs/`, OpenAPI schema at `/api/schema/`).
+- Per-IP rate limiting on the API (default 30 requests a minute).
+- Postman collection with automated checks, runnable with newman, and GitHub Actions CI.
 
 ## Tech stack
 
 Python 3.12+, Django 6.1.3, Django REST Framework, OpenRouteService (routing and geocoding),
-numpy and scipy (KD-tree corridor search), Leaflet + OpenStreetMap tiles, SQLite.
+numpy and scipy (KD-tree corridor search), drf-spectacular (OpenAPI), Leaflet + OpenStreetMap tiles,
+SQLite, GitHub Actions.
 
 ## Quick start
 
@@ -49,10 +54,13 @@ Open http://127.0.0.1:8000/map/ and plan a route.
   `"stations_loaded": 6619` and `"ors_configured": true`.
 
 Settings can be overridden in `.env`: `DEFAULT_CORRIDOR_MILES`, `MAX_CORRIDOR_MILES`,
-`VEHICLE_RANGE_MILES`, `VEHICLE_MPG`, `ROUTE_CACHE_SECONDS`, `GEOCODE_CACHE_SECONDS` and `REDIS_URL`
-(optional shared cache). Keep `DJANGO_SECRET_KEY` private and set `DJANGO_DEBUG=False` outside local use.
+`VEHICLE_RANGE_MILES`, `VEHICLE_MPG`, `ROUTE_CACHE_SECONDS`, `GEOCODE_CACHE_SECONDS`,
+`API_THROTTLE_RATE` (per-IP limit for `/api/`, default `30/min`) and `REDIS_URL` (optional shared cache). Keep `DJANGO_SECRET_KEY` private and set `DJANGO_DEBUG=False` outside local use.
 
 ## API reference
+
+Interactive docs: http://127.0.0.1:8000/api/docs/ (Swagger UI) and http://127.0.0.1:8000/api/schema/ (OpenAPI).
+The `/api/` endpoints are limited per IP address (`API_THROTTLE_RATE`); `/api/health/` is not.
 
 ### `POST /api/route/`
 
@@ -108,7 +116,7 @@ Real response for the request above, shortened where marked (3 of 4 stops and mo
 | Field | Meaning |
 |---|---|
 | `total_distance_miles`, `estimated_duration_hours` | Road distance and driving time from OpenRouteService. |
-| `total_gallons_purchased`, `total_fuel_cost` | Fuel bought at stops (the starting tank is free), in USD. |
+| `total_gallons_purchased`, `total_fuel_cost` | Fuel bought at stops (the starting tank is free). The cost is in USD and equals the sum of the stop costs. |
 | `fuel_stops[].mile_marker` | Road miles from the start. |
 | `fuel_stops[].off_route_miles` | Straight-line distance from the route to the station's coordinates. |
 | `fuel_stops[].fuel_on_arrival_miles` | Range left when arriving, before buying. |
@@ -128,6 +136,7 @@ Errors return `{"error": "<code>", "detail": "<message>"}`:
 | 422 | `route_not_possible` | OpenRouteService could not build a driving route. |
 | 422 | `no_fuel_coverage` | A gap longer than the vehicle range with no station, even with the widest corridor. |
 | 429 | `routing_quota_exceeded` | OpenRouteService quota or rate limit hit. |
+| 429 | `throttled` | Too many requests from your IP (see `API_THROTTLE_RATE`); check the `Retry-After` header. |
 | 500 | `routing_not_configured` | `ORS_API_KEY` missing or rejected. |
 | 502 | `routing_unavailable` | OpenRouteService timeout, outage or bad response. |
 | 503 | `stations_not_loaded` | No stations in the database. Run `load_stations`. |
@@ -195,6 +204,22 @@ instances (feasible and infeasible) and requires identical costs.
 | Place name already geocoded earlier | 0 | 1 | 1 to 2 |
 | Same request repeated (plan cached) | 0 | 0 | **0** |
 
+### Design notes
+
+- **Custom exception handler** (`routing/exceptions.py`): domain errors (`PlannerError`) stay plain Python
+  exceptions with a code and HTTP status. One DRF handler turns them, validation errors and throttling
+  into the same `{"error": ..., "detail": ...}` JSON, so the view only describes the happy path.
+- **Throttling**: DRF's `AnonRateThrottle` limits each IP on `/api/route/`, which protects the
+  OpenRouteService quota. The health check is exempt. The counters use the Django cache, so with several
+  workers set `REDIS_URL`.
+- **Model constraints and manager**: `FuelStation` has database `CheckConstraint`s (positive price,
+  valid coordinates), `TextChoices` for the geocode source, and a queryset with `index_rows()` and
+  `upsert_many()`. The loader stays free of Django imports and the command saves through the manager.
+- **Protocol-based dependencies**: the planner depends on small `RoutingProvider` and `StationFinder`
+  protocols (`routing/services/interfaces.py`), not concrete classes, so tests inject fakes without patching.
+- **Money**: the optimizer works in floats; the response builder computes each stop cost in `Decimal`,
+  rounds half up to cents and sums those, so the total always equals the stop costs exactly.
+
 ## Assumptions
 
 | Assumption | Value |
@@ -227,7 +252,7 @@ seconds). Our own work (corridor search, optimizer, response) was about 30 ms fo
 ## Testing
 
 ```bash
-python manage.py test routing        # 74 tests, no network needed
+python manage.py test routing        # 90 tests, no network needed
 pip install -r requirements-dev.txt  # adds ruff
 ruff check . && ruff format --check .
 ```
@@ -247,8 +272,11 @@ caching, error codes, map page).
 
 ```
 config/                  Django settings (env based), URLs
+.github/workflows/ci.yml  Lint, format, check and tests on Python 3.12 and 3.13
 routing/
-  models.py              FuelStation
+  models.py              FuelStation, constraints, queryset helpers
+  exceptions.py          DRF exception handler (one error format)
+  constants.py           State names, Canadian province codes
   views.py serializers.py urls.py   Thin HTTP layer
   services/
     route_planner.py     Orchestration, caching, error mapping
@@ -256,10 +284,11 @@ routing/
     station_index.py     In-memory stations + KD-tree corridor search
     optimizer.py         Greedy fuel planner (pure Python)
     geo.py               Haversine, mileage, sampling, coordinate parsing
+    interfaces.py        Protocols for the routing provider and station finder
     station_loader.py    CSV cleaning, dedupe, geocoding
   management/commands/load_stations.py
   templates/routing/map.html   Leaflet map page
-  tests/                 74 unit and API tests
+  tests/                 90 unit and API tests
 data/                    Fuel CSV, Census Gazetteer files, geocode cache
 postman/                 Collection and local environment
 ```
@@ -275,6 +304,7 @@ postman/                 Collection and local environment
 - SQLite plus an in-memory index is fine for about 7,000 stations. For nationwide scale or live
   queries, PostGIS would be the next step.
 - Prices are a static CSV snapshot. Real-time prices would need a feed and cache invalidation.
-- The API has no authentication or rate limiting, and OpenRouteService is called synchronously.
-  An async view or a task queue would help under load.
+- The API has per-IP rate limiting but no authentication, and `/map/` (which also calls the planner) is
+  not throttled. OpenRouteService is called synchronously, so an async view or a task queue would
+  help under load.
 - `is_in_usa` uses rough bounding boxes, so some points near the border can be misclassified.
