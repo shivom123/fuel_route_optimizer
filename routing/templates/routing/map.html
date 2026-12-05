@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fuel Route Optimizer</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+  <style>
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1f2933; }
+    .layout { display: flex; height: 100%; }
+    .panel { width: 400px; flex: none; overflow-y: auto; padding: 18px; background: #f7f8fa; border-right: 1px solid #d9dde3; }
+    #map { flex: 1; }
+    h1 { font-size: 20px; margin: 0 0 14px; }
+    h2 { font-size: 15px; margin: 18px 0 8px; }
+    label { display: block; font-size: 13px; font-weight: 600; margin: 10px 0 4px; }
+    input[type=text] { width: 100%; padding: 8px 10px; border: 1px solid #b8bec7; border-radius: 6px; font-size: 14px; }
+    button { margin-top: 14px; width: 100%; padding: 10px; border: 0; border-radius: 6px; background: #1f6feb; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
+    button:hover { background: #1a5fcb; }
+    .hint { font-size: 12px; color: #6b7280; margin-top: 4px; }
+    .error { margin-top: 14px; padding: 10px 12px; border-radius: 6px; background: #fdecea; color: #8a1c14; border: 1px solid #f5c2be; font-size: 14px; }
+    .note { margin-top: 14px; padding: 10px 12px; border-radius: 6px; background: #e8f3ff; color: #124a8c; border: 1px solid #bcd9f7; font-size: 14px; }
+    .summary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .stat { background: #fff; border: 1px solid #e1e4e8; border-radius: 6px; padding: 8px 10px; }
+    .stat b { display: block; font-size: 16px; }
+    .stat span { font-size: 12px; color: #6b7280; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; background: #fff; }
+    th, td { padding: 6px 5px; text-align: right; border-bottom: 1px solid #e8eaed; }
+    th:nth-child(2), td:nth-child(2) { text-align: left; }
+    th { background: #eef0f3; font-weight: 600; }
+    .pin { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: #1f6feb; color: #fff; font-weight: 700; font-size: 13px; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.45); }
+    .pin.start { background: #1a9e48; }
+    .pin.finish { background: #d62d20; }
+    .leaflet-popup-content { font-size: 13px; line-height: 1.5; }
+    @media (max-width: 800px) { .layout { flex-direction: column; } .panel { width: 100%; max-height: 50%; } }
+  </style>
+</head>
+<body>
+<div class="layout">
+  <aside class="panel">
+    <h1>Fuel Route Optimizer</h1>
+    <form method="get" action="{% url 'route-map' %}">
+      <label for="start">Start</label>
+      <input type="text" id="start" name="start" value="{{ start }}" placeholder="Chicago, IL or 41.88,-87.63" required maxlength="200">
+      <label for="finish">Finish</label>
+      <input type="text" id="finish" name="finish" value="{{ finish }}" placeholder="Dallas, TX" required maxlength="200">
+      <div class="hint">US locations only. Vehicle: 500 mile range, 10 MPG, starts with a full tank.</div>
+      <button type="submit">Plan route</button>
+    </form>
+
+    {% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+    {% if data %}
+      <h2>Trip summary</h2>
+      <div class="summary">
+        <div class="stat"><b>{{ data.total_distance_miles }} mi</b><span>Distance</span></div>
+        <div class="stat"><b>{{ data.estimated_duration_hours }} h</b><span>Driving time</span></div>
+        <div class="stat"><b>{{ data.total_gallons_purchased }} gal</b><span>Fuel purchased</span></div>
+        <div class="stat"><b>${{ data.total_fuel_cost }}</b><span>Total fuel cost</span></div>
+        <div class="stat"><b>{{ data.meta.external_api_calls }}</b><span>External API calls</span></div>
+        <div class="stat"><b>{{ data.meta.elapsed_ms }} ms</b><span>{% if data.meta.cached %}Served from cache{% else %}Compute time{% endif %}</span></div>
+      </div>
+
+      <h2>Fuel stops ({{ data.fuel_stops|length }})</h2>
+      {% if data.fuel_stops %}
+        <table>
+          <thead><tr><th>#</th><th>Station</th><th>Mile</th><th>$/gal</th><th>Gal</th><th>Cost</th></tr></thead>
+          <tbody>
+          {% for stop in data.fuel_stops %}
+            <tr>
+              <td>{{ stop.order }}</td>
+              <td>{{ stop.name }}<br><small>{{ stop.city }}, {{ stop.state }}</small></td>
+              <td>{{ stop.mile_marker }}</td>
+              <td>{{ stop.price_per_gallon }}</td>
+              <td>{{ stop.gallons }}</td>
+              <td>${{ stop.cost }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      {% elif data.note %}
+        <div class="note">{{ data.note }}</div>
+      {% endif %}
+    {% endif %}
+  </aside>
+  <div id="map"></div>
+</div>
+
+{% if data %}{{ data|json_script:"route-data" }}{% endif %}
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+(function () {
+  var map = L.map("map").setView([39.5, -98.35], 4);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+
+  var dataEl = document.getElementById("route-data");
+  if (!dataEl) { return; }
+  var data = JSON.parse(dataEl.textContent);
+
+  function pin(latlng, label, cls) {
+    var icon = L.divIcon({
+      className: "",
+      html: '<div class="pin ' + cls + '"></div>',
+      iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -13]
+    });
+    var marker = L.marker(latlng, { icon: icon }).addTo(map);
+    marker._icon.firstChild.textContent = label;
+    return marker;
+  }
+
+  // Popups are built with textContent so station names can never inject HTML.
+  function popup(lines) {
+    var box = document.createElement("div");
+    lines.forEach(function (line, i) {
+      var el = document.createElement(i === 0 ? "strong" : "div");
+      el.textContent = line;
+      box.appendChild(el);
+    });
+    return box;
+  }
+
+  var bounds = L.latLngBounds([]);
+  data.route.features.forEach(function (f) {
+    var p = f.properties;
+    if (p.kind === "route") {
+      var latlngs = f.geometry.coordinates.map(function (c) { return [c[1], c[0]]; });
+      L.polyline(latlngs, { color: "#1f6feb", weight: 4, opacity: 0.85 }).addTo(map);
+      latlngs.forEach(function (ll) { bounds.extend(ll); });
+      return;
+    }
+    var ll = [f.geometry.coordinates[1], f.geometry.coordinates[0]];
+    if (p.kind === "start") {
+      pin(ll, "A", "start").bindPopup(popup(["Start", p.name]));
+    } else if (p.kind === "finish") {
+      pin(ll, "B", "finish").bindPopup(popup(["Finish", p.name]));
+    }
+  });
+
+  var stopsByOrder = {};
+  data.fuel_stops.forEach(function (s) { stopsByOrder[s.order] = s; });
+  data.route.features.forEach(function (f) {
+    if (f.properties.kind !== "fuel_stop") { return; }
+    var s = stopsByOrder[f.properties.order];
+    var ll = [f.geometry.coordinates[1], f.geometry.coordinates[0]];
+    pin(ll, String(s.order), "").bindPopup(popup([
+      s.order + ". " + s.name,
+      s.address + ", " + s.city + ", " + s.state,
+      "Price: $" + s.price_per_gallon.toFixed(3) + " / gal",
+      "Buy: " + s.gallons.toFixed(2) + " gal ($" + s.cost.toFixed(2) + ")",
+      "Mile marker: " + s.mile_marker
+    ]));
+  });
+
+  if (bounds.isValid()) { map.fitBounds(bounds, { padding: [30, 30] }); }
+})();
+</script>
+</body>
+</html>
