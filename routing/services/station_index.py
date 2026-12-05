@@ -3,11 +3,15 @@
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.spatial import cKDTree
 
 from . import geo
+
+if TYPE_CHECKING:
+    from routing.models import FuelStationQuerySet
 
 
 @dataclass(frozen=True)
@@ -38,7 +42,7 @@ class StationIndex:
         self.vectors = geo.to_unit_vectors(self.lats, self.lngs) if n else np.empty((0, 3))
 
     @classmethod
-    def from_queryset(cls, qs) -> "StationIndex":
+    def from_queryset(cls, qs: "FuelStationQuerySet") -> "StationIndex":
         """Build from a FuelStation queryset with a single query."""
         rows = qs.index_rows()
         return cls([(o, nm, a, c, s, la, ln, float(p)) for o, nm, a, c, s, la, ln, p in rows])

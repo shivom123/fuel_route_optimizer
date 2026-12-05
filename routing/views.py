@@ -4,11 +4,12 @@ import logging
 from urllib.parse import urlencode
 
 from django.conf import settings
-from django.http import HttpResponse
+from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.views import View
 from drf_spectacular.utils import OpenApiExample, extend_schema
+from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -40,7 +41,7 @@ def _run_planner(params: dict) -> dict:
     return result
 
 
-def _map_url(request, params: dict) -> str:
+def _map_url(request: HttpRequest, params: dict) -> str:
     query = urlencode(
         {
             "start": params["start"],
@@ -85,7 +86,7 @@ ROUTE_PLAN_DOCS = extend_schema(
 
 class RoutePlanView(APIView):
     @ROUTE_PLAN_DOCS
-    def post(self, request) -> Response:
+    def post(self, request: Request) -> Response:
         serializer = RouteRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)  # errors formatted by custom_exception_handler
         params = serializer.validated_data
@@ -96,7 +97,7 @@ class RoutePlanView(APIView):
 class RouteMapView(View):
     template_name = "routing/map.html"
 
-    def get(self, request) -> HttpResponse:
+    def get(self, request: HttpRequest) -> HttpResponse:
         context = {
             "start": request.GET.get("start", ""),
             "finish": request.GET.get("finish", ""),
@@ -124,7 +125,7 @@ class HealthView(APIView):
     throttle_classes = []  # monitoring must never be rate limited
 
     @extend_schema(summary="Service health", responses=HealthResponseSerializer)
-    def get(self, request) -> Response:
+    def get(self, request: Request) -> Response:
         key = (settings.ORS_API_KEY or "").strip()
         return Response(
             {
