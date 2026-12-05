@@ -40,9 +40,7 @@ class StationIndex:
     @classmethod
     def from_queryset(cls, qs) -> "StationIndex":
         """Build from a FuelStation queryset with a single query."""
-        rows = qs.values_list(
-            "opis_id", "name", "address", "city", "state", "latitude", "longitude", "price"
-        )
+        rows = qs.index_rows()
         return cls([(o, nm, a, c, s, la, ln, float(p)) for o, nm, a, c, s, la, ln, p in rows])
 
     @classmethod

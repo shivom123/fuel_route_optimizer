@@ -5,6 +5,7 @@ import time
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
+from routing.models import FuelStation
 from routing.services import station_loader as loader
 from routing.services.station_index import clear_station_index_cache
 
@@ -55,7 +56,7 @@ class Command(BaseCommand):
 
         deleted = 0
         if not options["dry_run"]:
-            deleted = loader.save_stations(good)
+            deleted = FuelStation.objects.upsert_many(good)
             clear_station_index_cache()  # pick up the reload in this process
 
         by_source = {}

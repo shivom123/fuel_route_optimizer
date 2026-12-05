@@ -1,6 +1,6 @@
 """Clean, dedupe and geocode the raw fuel price CSV.
 
-Pure functions only; the sole Django usage is ``save_stations``. Station
+Pure functions only, no Django imports (saving lives on the FuelStation manager). Station
 coordinates come from Census Gazetteer centroids (places, then county
 subdivisions), with a cached Nominatim lookup as the last resort.
 """
@@ -385,32 +385,3 @@ def write_unresolved(path: str | Path, unresolved: list[dict[str, Any]]) -> None
         writer.writerow(["opis_id", "name", "city", "state"])
         for s in sorted(unresolved, key=lambda s: s["opis_id"]):
             writer.writerow([s["opis_id"], s["name"], s["city"], s["state"]])
-
-
-def save_stations(rows: list[dict[str, Any]], batch_size: int = 1000) -> int:
-    """Upsert rows by opis_id, delete stations no longer present; return deleted count."""
-    from django.db import transaction
-
-    from routing.models import FuelStation
-
-    fields = [
-        "name",
-        "address",
-        "city",
-        "state",
-        "price",
-        "latitude",
-        "longitude",
-        "geocode_source",
-    ]
-    objects = [FuelStation(**row) for row in rows]
-    with transaction.atomic():
-        for i in range(0, len(objects), batch_size):
-            FuelStation.objects.bulk_create(
-                objects[i : i + batch_size],
-                update_conflicts=True,
-                unique_fields=["opis_id"],
-                update_fields=fields,
-            )
-        deleted, _ = FuelStation.objects.exclude(opis_id__in=[r["opis_id"] for r in rows]).delete()
-    return deleted
