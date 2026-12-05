@@ -1,7 +1,10 @@
+"""Thin HTTP layer: validate input, call the route planner, shape responses."""
+
 import logging
 from urllib.parse import urlencode
 
 from django.conf import settings
+from django.http import HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.views import View
@@ -22,18 +25,28 @@ def _run_planner(params: dict) -> dict:
     meta = result["meta"]
     logger.info(
         "route start=%r finish=%r calls=%s cached=%s elapsed_ms=%s",
-        params["start"], params["finish"], meta["external_api_calls"], meta["cached"], meta["elapsed_ms"],
+        params["start"],
+        params["finish"],
+        meta["external_api_calls"],
+        meta["cached"],
+        meta["elapsed_ms"],
     )
     return result
 
 
 def _map_url(request, params: dict) -> str:
-    query = urlencode({"start": params["start"], "finish": params["finish"], "corridor_miles": params["corridor_miles"]})
+    query = urlencode(
+        {
+            "start": params["start"],
+            "finish": params["finish"],
+            "corridor_miles": params["corridor_miles"],
+        }
+    )
     return request.build_absolute_uri(reverse("route-map")) + "?" + query
 
 
 class RoutePlanView(APIView):
-    def post(self, request):
+    def post(self, request) -> Response:
         serializer = RouteRequestSerializer(data=request.data)
         if not serializer.is_valid():
             return Response({"error": "invalid_request", "detail": serializer.errors}, status=400)
@@ -41,7 +54,9 @@ class RoutePlanView(APIView):
         try:
             result = _run_planner(params)
         except PlannerError as exc:
-            logger.info("route start=%r finish=%r error=%s", params["start"], params["finish"], exc.code)
+            logger.info(
+                "route start=%r finish=%r error=%s", params["start"], params["finish"], exc.code
+            )
             return Response({"error": exc.code, "detail": str(exc)}, status=exc.http_status)
         return Response({**result, "map_url": _map_url(request, params)})
 
@@ -49,15 +64,20 @@ class RoutePlanView(APIView):
 class RouteMapView(View):
     template_name = "routing/map.html"
 
-    def get(self, request):
-        context = {"start": request.GET.get("start", ""), "finish": request.GET.get("finish", ""),
-                   "data": None, "error": None}
+    def get(self, request) -> HttpResponse:
+        context = {
+            "start": request.GET.get("start", ""),
+            "finish": request.GET.get("finish", ""),
+            "data": None,
+            "error": None,
+        }
         if "start" not in request.GET and "finish" not in request.GET:
             return render(request, self.template_name, context)
         serializer = RouteRequestSerializer(data=request.GET)
         if not serializer.is_valid():
             context["error"] = "; ".join(
-                f"{field}: {' '.join(map(str, errors))}" for field, errors in serializer.errors.items()
+                f"{field}: {' '.join(map(str, errors))}"
+                for field, errors in serializer.errors.items()
             )
             return render(request, self.template_name, context, status=400)
         try:
@@ -69,10 +89,12 @@ class RouteMapView(View):
 
 
 class HealthView(APIView):
-    def get(self, request):
+    def get(self, request) -> Response:
         key = (settings.ORS_API_KEY or "").strip()
-        return Response({
-            "status": "ok",
-            "stations_loaded": len(get_station_index()),
-            "ors_configured": bool(key) and key != PLACEHOLDER_KEY,
-        })
+        return Response(
+            {
+                "status": "ok",
+                "stations_loaded": len(get_station_index()),
+                "ors_configured": bool(key) and key != PLACEHOLDER_KEY,
+            }
+        )

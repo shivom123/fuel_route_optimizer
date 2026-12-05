@@ -1,4 +1,5 @@
 """Django settings for the Fuel Route Optimizer project."""
+
 import os
 from pathlib import Path
 
@@ -10,13 +11,18 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 
-def env_bool(name, default):
+def env_bool(name: str, default: bool) -> bool:
+    """Read a boolean environment variable."""
     return os.environ.get(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "insecure-dev-key-change-me")
 DEBUG = env_bool("DJANGO_DEBUG", True)
-ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+    if h.strip()
+]
 
 INSTALLED_APPS = [
     "django.contrib.admin",

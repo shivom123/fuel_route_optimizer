@@ -4,35 +4,80 @@ Pure functions only; the sole Django usage is ``save_stations``. Station
 coordinates come from Census Gazetteer centroids (places, then county
 subdivisions), with a cached Nominatim lookup as the last resort.
 """
+
 import csv
 import json
 import re
 import time
 import unicodedata
+from collections.abc import Callable, Iterable
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
 
 CANADA = {"AB", "BC", "MB", "NB", "NS", "ON", "QC", "SK", "YT"}
 LAT_RANGE = (18, 72)
 LNG_RANGE = (-180, -65)
 
 STATE_NAMES = {
-    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
-    "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "DC": "District of Columbia",
-    "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho", "IL": "Illinois",
-    "IN": "Indiana", "IA": "Iowa", "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana",
-    "ME": "Maine", "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota",
-    "MS": "Mississippi", "MO": "Missouri", "MT": "Montana", "NE": "Nebraska", "NV": "Nevada",
-    "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico", "NY": "New York",
-    "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio", "OK": "Oklahoma", "OR": "Oregon",
-    "PA": "Pennsylvania", "RI": "Rhode Island", "SC": "South Carolina", "SD": "South Dakota",
-    "TN": "Tennessee", "TX": "Texas", "UT": "Utah", "VT": "Vermont", "VA": "Virginia",
-    "WA": "Washington", "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming",
+    "AL": "Alabama",
+    "AK": "Alaska",
+    "AZ": "Arizona",
+    "AR": "Arkansas",
+    "CA": "California",
+    "CO": "Colorado",
+    "CT": "Connecticut",
+    "DE": "Delaware",
+    "DC": "District of Columbia",
+    "FL": "Florida",
+    "GA": "Georgia",
+    "HI": "Hawaii",
+    "ID": "Idaho",
+    "IL": "Illinois",
+    "IN": "Indiana",
+    "IA": "Iowa",
+    "KS": "Kansas",
+    "KY": "Kentucky",
+    "LA": "Louisiana",
+    "ME": "Maine",
+    "MD": "Maryland",
+    "MA": "Massachusetts",
+    "MI": "Michigan",
+    "MN": "Minnesota",
+    "MS": "Mississippi",
+    "MO": "Missouri",
+    "MT": "Montana",
+    "NE": "Nebraska",
+    "NV": "Nevada",
+    "NH": "New Hampshire",
+    "NJ": "New Jersey",
+    "NM": "New Mexico",
+    "NY": "New York",
+    "NC": "North Carolina",
+    "ND": "North Dakota",
+    "OH": "Ohio",
+    "OK": "Oklahoma",
+    "OR": "Oregon",
+    "PA": "Pennsylvania",
+    "RI": "Rhode Island",
+    "SC": "South Carolina",
+    "SD": "South Dakota",
+    "TN": "Tennessee",
+    "TX": "Texas",
+    "UT": "Utah",
+    "VT": "Vermont",
+    "VA": "Virginia",
+    "WA": "Washington",
+    "WV": "West Virginia",
+    "WI": "Wisconsin",
+    "WY": "Wyoming",
 }
 
 
 # --- text cleaning / normalisation -------------------------------------------
 
-def clean(value):
+
+def clean(value: object) -> str:
     """Strip and collapse runs of whitespace."""
     return " ".join(str(value or "").split())
 
@@ -42,8 +87,20 @@ ABBREVIATIONS = {"st": "saint", "ste": "sainte", "ft": "fort", "mt": "mount", "p
 
 # Longest first so "city and borough" wins over "city".
 TYPE_WORDS = [
-    "city and borough", "charter township", "township", "municipality", "plantation",
-    "village", "borough", "town", "city", "cdp", "ccd", "comunidad", "urbana", "barrio",
+    "city and borough",
+    "charter township",
+    "township",
+    "municipality",
+    "plantation",
+    "village",
+    "borough",
+    "town",
+    "city",
+    "cdp",
+    "ccd",
+    "comunidad",
+    "urbana",
+    "barrio",
 ]
 GOVERNMENT_SUFFIX = re.compile(
     r"\s+(unified|metropolitan|metro|consolidated|urban county)?\s*government$"
@@ -59,12 +116,14 @@ def _strip_type(s):
     return s
 
 
-def normalize_name(name, strip_type=True):
+def normalize_name(name: str, strip_type: bool = True) -> str:
     """Lowercase, drop punctuation, expand abbreviations, strip one type word.
 
     Applied to both CSV cities and Gazetteer names so they meet in the middle.
     """
-    s = unicodedata.normalize("NFKD", clean(name)).encode("ascii", "ignore").decode()  # "Cañon" -> "Canon"
+    s = (
+        unicodedata.normalize("NFKD", clean(name)).encode("ascii", "ignore").decode()
+    )  # "Cañon" -> "Canon"
     s = s.lower().replace("&", " and ")
     s = re.sub(r"\([^)]*\)", " ", s)  # "(balance)"
     s = re.sub(r"[.'’,]", "", s)
@@ -80,7 +139,7 @@ def normalize_name(name, strip_type=True):
     return re.sub(r"^(mc|de|la|du|le) (?=[a-z])", r"\1", s)
 
 
-def name_candidates(city):
+def name_candidates(city: str) -> list[str]:
     """Keys to try for a CSV city: with its type word kept, then stripped.
 
     Keeps "Union City" from collapsing into "Union" when the Gazetteer has both.
@@ -91,12 +150,15 @@ def name_candidates(city):
 
 # --- CSV ----------------------------------------------------------------------
 
-def read_csv(path):
+
+def read_csv(path: str | Path) -> list[dict[str, str]]:
+    """Read the fuel price CSV with every key and value cleaned."""
     with open(path, newline="", encoding="utf-8-sig") as f:
         return [{clean(k): clean(v) for k, v in row.items()} for row in csv.DictReader(f)]
 
 
-def to_price(value):
+def to_price(value: str | None) -> Decimal | None:
+    """Parse a positive price to 3 decimals, or None if missing/invalid."""
     try:
         price = Decimal(value)
     except (InvalidOperation, TypeError):
@@ -104,7 +166,7 @@ def to_price(value):
     return price.quantize(Decimal("0.001")) if price > 0 else None
 
 
-def filter_and_dedupe(rows):
+def filter_and_dedupe(rows: Iterable[dict[str, str]]) -> tuple[int, dict[int, dict[str, Any]]]:
     """Drop Canada and bad prices, keep the lowest price per OPIS id.
 
     Returns (us_row_count, stations_by_opis_id).
@@ -113,7 +175,12 @@ def filter_and_dedupe(rows):
     for row in rows:
         state = row.get("State", "").upper()
         price = to_price(row.get("Retail Price"))
-        if not state or state in CANADA or price is None or not row.get("OPIS Truckstop ID", "").isdigit():
+        if (
+            not state
+            or state in CANADA
+            or price is None
+            or not row.get("OPIS Truckstop ID", "").isdigit()
+        ):
             continue
         us_rows += 1
         opis_id = int(row["OPIS Truckstop ID"])
@@ -132,6 +199,7 @@ def filter_and_dedupe(rows):
 
 # --- Gazetteer ----------------------------------------------------------------
 
+
 def _rank(name):
     """Lower is better: incorporated places, then other types, then CDP/CCD."""
     last = name.lower().rsplit(" ", 1)[-1]
@@ -140,7 +208,7 @@ def _rank(name):
     return 0 if last in INCORPORATED else 1
 
 
-def load_gazetteer(path):
+def load_gazetteer(path: str | Path) -> dict[tuple[str, str], tuple[float, float]]:
     """Return {(state, normalized_name): (lat, lng)}.
 
     On key collisions the best-ranked entry wins, then the larger ALAND. Names
@@ -178,21 +246,30 @@ def load_gazetteer(path):
 
 # --- geocoding ----------------------------------------------------------------
 
-def in_us(lat, lng):
+
+def in_us(lat: float, lng: float) -> bool:
+    """Coarse check that a coordinate is inside US bounds."""
     return LAT_RANGE[0] <= lat <= LAT_RANGE[1] and LNG_RANGE[0] <= lng <= LNG_RANGE[1]
 
 
-def nominatim_geocoder(user_agent, timeout=10, delay=1.1):
+def nominatim_geocoder(
+    user_agent: str, timeout: float = 10, delay: float = 1.1
+) -> Callable[[str, str], tuple[float, float] | None]:
     """Return a callable (city, state) -> (lat, lng) | None, 1 request/second."""
     import requests
 
-    def geocode(city, state):
+    def geocode(city: str, state: str) -> tuple[float, float] | None:
+        """One Nominatim lookup, rate limited by a sleep before each request."""
         time.sleep(delay)
         response = requests.get(
             "https://nominatim.openstreetmap.org/search",
             params={
-                "city": city, "state": STATE_NAMES.get(state, state), "country": "USA",
-                "format": "jsonv2", "limit": 1, "countrycodes": "us",
+                "city": city,
+                "state": STATE_NAMES.get(state, state),
+                "country": "USA",
+                "format": "jsonv2",
+                "limit": 1,
+                "countrycodes": "us",
             },
             headers={"User-Agent": user_agent},
             timeout=timeout,
@@ -204,7 +281,8 @@ def nominatim_geocoder(user_agent, timeout=10, delay=1.1):
     return geocode
 
 
-def load_cache(path):
+def load_cache(path: str | Path) -> dict[str, list[float] | None]:
+    """Load the Nominatim result cache (empty if the file does not exist)."""
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
@@ -212,13 +290,22 @@ def load_cache(path):
         return {}
 
 
-def save_cache(path, cache):
+def save_cache(path: str | Path, cache: dict[str, list[float] | None]) -> None:
+    """Write the Nominatim result cache as sorted JSON."""
     with open(path, "w", encoding="utf-8") as f:
         json.dump(cache, f, indent=0, sort_keys=True)
         f.write("\n")
 
 
-def resolve_locations(pairs, places, cousubs, cache, geocoder=None, max_calls=400, on_cache_update=None):
+def resolve_locations(
+    pairs: Iterable[tuple[str, str]],
+    places: dict,
+    cousubs: dict,
+    cache: dict,
+    geocoder: Callable[[str, str], tuple[float, float] | None] | None = None,
+    max_calls: int = 400,
+    on_cache_update: Callable[[dict], None] | None = None,
+) -> tuple[dict[tuple[str, str], tuple[float, float, str]], dict[str, int]]:
     """Resolve unique (city, state) pairs.
 
     Order: places, cousubs, cached Nominatim result, live Nominatim (if a
@@ -226,7 +313,14 @@ def resolve_locations(pairs, places, cousubs, cache, geocoder=None, max_calls=40
     resolved maps pair -> (lat, lng, source) and stats counts each outcome.
     """
     resolved = {}
-    stats = {"place": 0, "cousub": 0, "nominatim_cache": 0, "nominatim_live": 0, "unresolved": 0, "live_calls": 0}
+    stats = {
+        "place": 0,
+        "cousub": 0,
+        "nominatim_cache": 0,
+        "nominatim_live": 0,
+        "unresolved": 0,
+        "live_calls": 0,
+    }
     for city, state in sorted(pairs):
         result = None
         for source, table in (("place", places), ("cousub", cousubs)):
@@ -267,19 +361,25 @@ def resolve_locations(pairs, places, cousubs, cache, geocoder=None, max_calls=40
 
 # --- saving -------------------------------------------------------------------
 
-def build_stations(stations, resolved):
+
+def build_stations(
+    stations: dict[int, dict[str, Any]], resolved: dict
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Merge coordinates into stations; return (rows, unresolved_rows)."""
     rows, unresolved = [], []
     for station in stations.values():
         hit = resolved.get((station["city"], station["state"]))
         if hit:
-            rows.append({**station, "latitude": hit[0], "longitude": hit[1], "geocode_source": hit[2]})
+            rows.append(
+                {**station, "latitude": hit[0], "longitude": hit[1], "geocode_source": hit[2]}
+            )
         else:
             unresolved.append(station)
     return rows, unresolved
 
 
-def write_unresolved(path, unresolved):
+def write_unresolved(path: str | Path, unresolved: list[dict[str, Any]]) -> None:
+    """Write stations that could not be geocoded, for manual review."""
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(["opis_id", "name", "city", "state"])
@@ -287,18 +387,27 @@ def write_unresolved(path, unresolved):
             writer.writerow([s["opis_id"], s["name"], s["city"], s["state"]])
 
 
-def save_stations(rows, batch_size=1000):
-    """Upsert rows by opis_id and delete stations no longer present."""
+def save_stations(rows: list[dict[str, Any]], batch_size: int = 1000) -> int:
+    """Upsert rows by opis_id, delete stations no longer present; return deleted count."""
     from django.db import transaction
 
     from routing.models import FuelStation
 
-    fields = ["name", "address", "city", "state", "price", "latitude", "longitude", "geocode_source"]
+    fields = [
+        "name",
+        "address",
+        "city",
+        "state",
+        "price",
+        "latitude",
+        "longitude",
+        "geocode_source",
+    ]
     objects = [FuelStation(**row) for row in rows]
     with transaction.atomic():
         for i in range(0, len(objects), batch_size):
             FuelStation.objects.bulk_create(
-                objects[i:i + batch_size],
+                objects[i : i + batch_size],
                 update_conflicts=True,
                 unique_fields=["opis_id"],
                 update_fields=fields,

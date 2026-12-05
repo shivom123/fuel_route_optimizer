@@ -1,3 +1,5 @@
+"""URL routes for the API and the map page."""
+
 from django.urls import path
 from django.views.generic import RedirectView
 

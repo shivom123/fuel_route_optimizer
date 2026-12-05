@@ -1,3 +1,5 @@
+"""Tests for the in-memory station corridor index."""
+
 import numpy as np
 from django.test import SimpleTestCase
 
@@ -34,10 +36,14 @@ class StationIndexTests(SimpleTestCase):
 
     def test_sorted_by_mile_marker_then_price(self):
         points, cum = make_route()
-        index = StationIndex([
-            record(1, 40.02, -92.0), record(2, 40.02, -98.0),
-            record(3, 40.02, -95.0, price=3.5), record(4, 40.02, -95.0, price=2.5),
-        ])
+        index = StationIndex(
+            [
+                record(1, 40.02, -92.0),
+                record(2, 40.02, -98.0),
+                record(3, 40.02, -95.0, price=3.5),
+                record(4, 40.02, -95.0, price=2.5),
+            ]
+        )
         hits = index.stations_near_route(points, cum, corridor_miles=10)
         self.assertEqual([h.opis_id for h in hits], [2, 4, 3, 1])
         miles = [h.mile_marker for h in hits]

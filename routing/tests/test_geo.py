@@ -1,3 +1,5 @@
+"""Tests for the geometry helpers."""
+
 import math
 
 import numpy as np
@@ -12,8 +14,12 @@ class GeoTests(SimpleTestCase):
         self.assertAlmostEqual(miles, 2445, delta=10)
 
     def test_haversine_array_matches_scalar(self):
-        arr = geo.haversine_miles_array(np.array([40.7128]), np.array([-74.0060]),
-                                        np.array([34.0522, 41.8781]), np.array([-118.2437, -87.6298]))
+        arr = geo.haversine_miles_array(
+            np.array([40.7128]),
+            np.array([-74.0060]),
+            np.array([34.0522, 41.8781]),
+            np.array([-118.2437, -87.6298]),
+        )
         self.assertEqual(arr.shape, (2,))
         self.assertAlmostEqual(arr[0], geo.haversine_miles(40.7128, -74.0060, 34.0522, -118.2437))
 
@@ -75,12 +81,12 @@ class GeoTests(SimpleTestCase):
             geo.parse_latlng("10,190")
 
     def test_is_in_usa(self):
-        self.assertTrue(geo.is_in_usa(41.8781, -87.6298))   # Chicago
+        self.assertTrue(geo.is_in_usa(41.8781, -87.6298))  # Chicago
         self.assertTrue(geo.is_in_usa(21.3069, -157.8583))  # Honolulu
         self.assertTrue(geo.is_in_usa(61.2181, -149.9003))  # Anchorage
         self.assertFalse(geo.is_in_usa(43.6532, -79.3832))  # Toronto
         self.assertFalse(geo.is_in_usa(45.4215, -75.6972))  # Ottawa
         self.assertFalse(geo.is_in_usa(45.5019, -73.5674))  # Montreal
-        self.assertTrue(geo.is_in_usa(44.9, -74.9))         # Massena NY
+        self.assertTrue(geo.is_in_usa(44.9, -74.9))  # Massena NY
         self.assertFalse(geo.is_in_usa(19.4326, -99.1332))  # Mexico City
-        self.assertFalse(geo.is_in_usa(51.5074, -0.1278))   # London
+        self.assertFalse(geo.is_in_usa(51.5074, -0.1278))  # London

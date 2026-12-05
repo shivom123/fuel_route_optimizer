@@ -1,3 +1,5 @@
+"""Tests for station cleaning, geocoding and the load_stations command."""
+
 import csv
 import tempfile
 from decimal import Decimal
@@ -11,7 +13,10 @@ from routing.models import FuelStation
 from routing.services import station_loader as loader
 
 CSV_HEADER = "OPIS Truckstop ID,Truckstop Name,Address,City,State,Rack ID,Retail Price\n"
-GAZ_HEADER = "USPS|GEOID|GEOIDFQ|ANSICODE|NAME|LSAD|FUNCSTAT|ALAND|AWATER|ALAND_SQMI|AWATER_SQMI|INTPTLAT|INTPTLONG\n"
+GAZ_HEADER = (
+    "USPS|GEOID|GEOIDFQ|ANSICODE|NAME|LSAD|FUNCSTAT|ALAND|AWATER|ALAND_SQMI|AWATER_SQMI"
+    "|INTPTLAT|INTPTLONG\n"
+)
 
 
 def gaz_row(state, name, lat, lng, aland=1000):
@@ -24,7 +29,9 @@ class NormalizeNameTests(SimpleTestCase):
         self.assertEqual(loader.normalize_name("St. Louis city"), "saint louis")
 
     def test_fort_and_mount_abbreviations(self):
-        self.assertEqual(loader.normalize_name("Ft Worth"), loader.normalize_name("Fort Worth city"))
+        self.assertEqual(
+            loader.normalize_name("Ft Worth"), loader.normalize_name("Fort Worth city")
+        )
         self.assertEqual(loader.normalize_name("Mt Vernon"), "mount vernon")
 
     def test_apostrophe_and_hyphen(self):
@@ -49,19 +56,33 @@ class NormalizeNameTests(SimpleTestCase):
 
 class CleaningTests(SimpleTestCase):
     def row(self, opis, city="Tomah", state="WI", price="3.00", name="A"):
-        return {"OPIS Truckstop ID": str(opis), "Truckstop Name": name, "Address": "x",
-                "City": city, "State": state, "Retail Price": price}
+        return {
+            "OPIS Truckstop ID": str(opis),
+            "Truckstop Name": name,
+            "Address": "x",
+            "City": city,
+            "State": state,
+            "Retail Price": price,
+        }
 
     def test_canada_and_bad_prices_dropped(self):
-        rows = [self.row(1, state="ON"), self.row(2, state="BC"), self.row(3, price="0"),
-                self.row(4, price=""), self.row(5)]
+        rows = [
+            self.row(1, state="ON"),
+            self.row(2, state="BC"),
+            self.row(3, price="0"),
+            self.row(4, price=""),
+            self.row(5),
+        ]
         us_rows, stations = loader.filter_and_dedupe(rows)
         self.assertEqual(us_rows, 1)
         self.assertEqual(list(stations), [5])
 
     def test_dedupe_keeps_lowest_price(self):
-        rows = [self.row(7, price="3.50", name="HIGH"), self.row(7, price="3.10", name="LOW"),
-                self.row(7, price="3.90", name="HIGHER")]
+        rows = [
+            self.row(7, price="3.50", name="HIGH"),
+            self.row(7, price="3.10", name="LOW"),
+            self.row(7, price="3.90", name="HIGHER"),
+        ]
         _, stations = loader.filter_and_dedupe(rows)
         self.assertEqual(stations[7]["name"], "LOW")
         self.assertEqual(stations[7]["price"], Decimal("3.100"))
@@ -88,7 +109,9 @@ class GazetteerTests(SimpleTestCase):
             path.write_text(
                 GAZ_HEADER
                 + gaz_row("GA", "Athens-Clarke County unified government (balance)", 33.9, -83.3)
-                + gaz_row("GA", "Augusta-Richmond County consolidated government (balance)", 33.4, -82.0)
+                + gaz_row(
+                    "GA", "Augusta-Richmond County consolidated government (balance)", 33.4, -82.0
+                )
                 + gaz_row("GA", "Augusta city", 10.0, -10.0)
             )
             lookup = loader.load_gazetteer(path)
@@ -98,7 +121,10 @@ class GazetteerTests(SimpleTestCase):
     def test_header_whitespace_is_stripped(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "gaz.txt"
-            path.write_text(GAZ_HEADER.replace("INTPTLONG", "INTPTLONG   ") + gaz_row("WI", "Tomah city", 43.9, -90.5))
+            path.write_text(
+                GAZ_HEADER.replace("INTPTLONG", "INTPTLONG   ")
+                + gaz_row("WI", "Tomah city", 43.9, -90.5)
+            )
             self.assertIn(("WI", "tomah"), loader.load_gazetteer(path))
 
 
@@ -107,7 +133,9 @@ class LoadStationsCommandTests(TestCase):
         tmp = Path(tmp)
         (tmp / "prices.csv").write_text(csv_text)
         (tmp / "places.txt").write_text(
-            GAZ_HEADER + gaz_row("WI", "Tomah city", 43.98, -90.5) + gaz_row("TX", "Fort Worth city", 32.75, -97.33)
+            GAZ_HEADER
+            + gaz_row("WI", "Tomah city", 43.98, -90.5)
+            + gaz_row("TX", "Fort Worth city", 32.75, -97.33)
         )
         (tmp / "cousubs.txt").write_text(GAZ_HEADER + gaz_row("OK", "Pryor Creek CCD", 36.3, -95.3))
         with override_settings(
@@ -117,7 +145,14 @@ class LoadStationsCommandTests(TestCase):
             UNRESOLVED_STATIONS_CSV=tmp / "unresolved.csv",
         ):
             out = StringIO()
-            call_command("load_stations", "--csv", str(tmp / "prices.csv"), "--no-nominatim", *args, stdout=out)
+            call_command(
+                "load_stations",
+                "--csv",
+                str(tmp / "prices.csv"),
+                "--no-nominatim",
+                *args,
+                stdout=out,
+            )
         return out.getvalue()
 
     CSV = (

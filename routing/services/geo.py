@@ -1,4 +1,5 @@
 """Geometry helpers for routes. Coordinates are always (lat, lng) in degrees."""
+
 import math
 import re
 
@@ -11,9 +12,11 @@ _LATLNG_RE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")
 
 def haversine_miles(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     """Great-circle distance in miles between two points."""
-    return float(haversine_miles_array(
-        np.array([lat1]), np.array([lng1]), np.array([lat2]), np.array([lng2])
-    )[0])
+    return float(
+        haversine_miles_array(
+            np.array([lat1]), np.array([lng1]), np.array([lat2]), np.array([lng2])
+        )[0]
+    )
 
 
 def haversine_miles_array(

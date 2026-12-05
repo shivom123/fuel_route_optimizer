@@ -3,6 +3,7 @@
 Our code uses (lat, lng); ORS uses [lng, lat], converted only in this module.
 The client keeps no call counters and never retries (latency matters).
 """
+
 import logging
 import time
 from dataclasses import dataclass
@@ -99,7 +100,8 @@ class ORSClient:
     def geocode(self, text: str) -> GeocodeResult:
         """Geocode free text to the best US match."""
         data = self._request(
-            "GET", GEOCODE_PATH,
+            "GET",
+            GEOCODE_PATH,
             params={"text": text, "boundary.country": "US", "size": 1},
             client_error=ORSNotFound,
         )
@@ -143,7 +145,9 @@ class ORSClient:
             )
         except requests.RequestException as exc:
             elapsed = (time.perf_counter() - started) * 1000
-            logger.info("ORS %s %s failed (%s) in %.0f ms", method, path, type(exc).__name__, elapsed)
+            logger.info(
+                "ORS %s %s failed (%s) in %.0f ms", method, path, type(exc).__name__, elapsed
+            )
             raise ORSUnavailable("OpenRouteService did not respond in time.") from exc
         elapsed = (time.perf_counter() - started) * 1000
         status = response.status_code

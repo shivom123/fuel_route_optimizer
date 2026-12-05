@@ -1,3 +1,5 @@
+"""Tests for the fuel optimizer, including a brute-force optimality check."""
+
 import math
 import random
 import unittest
@@ -38,7 +40,7 @@ class OptimizerTests(unittest.TestCase):
         plan = plan_fuel_stops([Stn(400, 4.00), Stn(600, 3.00), Stn(900, 5.00)], 1000)
         first, second = plan.stops
         self.assertEqual(first.mile_marker, 400)
-        self.assertAlmostEqual(first.gallons, 10)   # 100 miles to reach mile 600 on empty
+        self.assertAlmostEqual(first.gallons, 10)  # 100 miles to reach mile 600 on empty
         self.assertAlmostEqual(first.cost, 40)
         self.assertEqual(second.mile_marker, 600)
         self.assertAlmostEqual(second.gallons, 40)  # 400 miles to the finish
@@ -47,7 +49,7 @@ class OptimizerTests(unittest.TestCase):
     def test_fills_tank_when_everything_ahead_is_pricier(self):
         plan = plan_fuel_stops([Stn(300, 3.00), Stn(600, 4.00)], 1000)
         first, second = plan.stops
-        self.assertAlmostEqual(first.gallons, 30)   # 200 left + 300 = full 500
+        self.assertAlmostEqual(first.gallons, 30)  # 200 left + 300 = full 500
         self.assertAlmostEqual(first.cost, 90)
         self.assertAlmostEqual(second.fuel_on_arrival_miles, 200)
         self.assertAlmostEqual(second.gallons, 20)
@@ -78,15 +80,18 @@ class OptimizerTests(unittest.TestCase):
             plan_fuel_stops([Stn(0, 1.0), Stn(900, 1.0), Stn(950, 1.0)], 900)
 
     def test_invalid_inputs(self):
-        for kwargs in ({"total_miles": -1}, {"total_miles": 10, "range_miles": 0},
-                       {"total_miles": 10, "mpg": 0}):
+        for kwargs in (
+            {"total_miles": -1},
+            {"total_miles": 10, "range_miles": 0},
+            {"total_miles": 10, "mpg": 0},
+        ):
             with self.assertRaises(ValueError):
                 plan_fuel_stops([], **kwargs)
 
 
 def dp_min_cost(positions, prices, total, tank):
     """Brute force: integer miles/fuel; min cost with a free full starting tank."""
-    nodes = sorted(zip(positions, prices))
+    nodes = sorted(zip(positions, prices, strict=True))
     pos = [0] + [p for p, _ in nodes] + [total]
     price = [0] + [c for _, c in nodes] + [0]
     inf = math.inf
@@ -116,7 +121,7 @@ class OptimalityTests(unittest.TestCase):
             positions = rng.sample(range(1, total), min(count, total - 1)) if total > 1 else []
             prices = [rng.randint(1, 9) for _ in positions]
             expected = dp_min_cost(positions, prices, total, tank)
-            stations = [Stn(float(p), float(c)) for p, c in zip(positions, prices)]
+            stations = [Stn(float(p), float(c)) for p, c in zip(positions, prices, strict=True)]
             if expected == math.inf:
                 infeasible += 1
                 with self.assertRaises(NoReachableStationError, msg=f"seed {seed}"):

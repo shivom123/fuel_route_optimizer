@@ -1,8 +1,8 @@
 """In-memory station index: find fuel stations along a route corridor fast."""
-import math
+
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Iterable, Sequence
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -20,7 +20,7 @@ class RouteStation:
     lat: float
     lng: float
     price: float
-    mile_marker: float      # distance from route start, in road miles
+    mile_marker: float  # distance from route start, in road miles
     off_route_miles: float  # straight-line distance from the route
 
 
@@ -39,11 +39,15 @@ class StationIndex:
 
     @classmethod
     def from_queryset(cls, qs) -> "StationIndex":
-        rows = qs.values_list("opis_id", "name", "address", "city", "state", "latitude", "longitude", "price")
+        """Build from a FuelStation queryset with a single query."""
+        rows = qs.values_list(
+            "opis_id", "name", "address", "city", "state", "latitude", "longitude", "price"
+        )
         return cls([(o, nm, a, c, s, la, ln, float(p)) for o, nm, a, c, s, la, ln, p in rows])
 
     @classmethod
     def from_db(cls) -> "StationIndex":
+        """Build from every FuelStation row."""
         from routing.models import FuelStation
 
         return cls.from_queryset(FuelStation.objects.all())
@@ -82,11 +86,20 @@ class StationIndex:
         for k in order:
             i = int(hits[k])
             name, address, city, state = self.text[i]
-            result.append(RouteStation(
-                opis_id=int(self.opis_ids[i]), name=name, address=address, city=city, state=state,
-                lat=float(self.lats[i]), lng=float(self.lngs[i]), price=float(self.prices[i]),
-                mile_marker=float(miles[k]), off_route_miles=float(off[k]),
-            ))
+            result.append(
+                RouteStation(
+                    opis_id=int(self.opis_ids[i]),
+                    name=name,
+                    address=address,
+                    city=city,
+                    state=state,
+                    lat=float(self.lats[i]),
+                    lng=float(self.lngs[i]),
+                    price=float(self.prices[i]),
+                    mile_marker=float(miles[k]),
+                    off_route_miles=float(off[k]),
+                )
+            )
         return result
 
 
