@@ -170,6 +170,11 @@ class RoutePlanApiTests(ApiTestCase):
         self.assertIn("finish", response.json()["detail"])
         self.assertEqual(self.post(corridor_miles=100).status_code, 400)
 
+    def test_other_errors_use_drf_default_handling(self):
+        response = self.client_api.get("/api/route/")
+        self.assertEqual(response.status_code, 405)
+        self.assertIn("not allowed", response.json()["detail"])
+
     def test_outside_usa(self):
         response = self.post("45.4215,-75.6972", "Beta, YY")
         self.assertEqual(response.status_code, 400)

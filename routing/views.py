@@ -48,16 +48,9 @@ def _map_url(request, params: dict) -> str:
 class RoutePlanView(APIView):
     def post(self, request) -> Response:
         serializer = RouteRequestSerializer(data=request.data)
-        if not serializer.is_valid():
-            return Response({"error": "invalid_request", "detail": serializer.errors}, status=400)
+        serializer.is_valid(raise_exception=True)  # errors formatted by custom_exception_handler
         params = serializer.validated_data
-        try:
-            result = _run_planner(params)
-        except PlannerError as exc:
-            logger.info(
-                "route start=%r finish=%r error=%s", params["start"], params["finish"], exc.code
-            )
-            return Response({"error": exc.code, "detail": str(exc)}, status=exc.http_status)
+        result = _run_planner(params)  # PlannerError is also handled there
         return Response({**result, "map_url": _map_url(request, params)})
 
 
