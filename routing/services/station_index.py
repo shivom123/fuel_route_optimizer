@@ -97,12 +97,19 @@ _lock = threading.Lock()
 
 
 def get_station_index() -> StationIndex:
-    """Shared index, loaded from the DB once and kept in memory."""
+    """Shared index, loaded from the DB once and kept in memory.
+
+    An empty index is returned but not cached, so loading stations later
+    is picked up without a restart.
+    """
     global _index
     if _index is None:
         with _lock:
             if _index is None:
-                _index = StationIndex.from_db()
+                loaded = StationIndex.from_db()
+                if len(loaded) == 0:
+                    return loaded
+                _index = loaded
     return _index
 
 

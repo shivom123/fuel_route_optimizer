@@ -79,5 +79,8 @@ class GeoTests(SimpleTestCase):
         self.assertTrue(geo.is_in_usa(21.3069, -157.8583))  # Honolulu
         self.assertTrue(geo.is_in_usa(61.2181, -149.9003))  # Anchorage
         self.assertFalse(geo.is_in_usa(43.6532, -79.3832))  # Toronto
+        self.assertFalse(geo.is_in_usa(45.4215, -75.6972))  # Ottawa
+        self.assertFalse(geo.is_in_usa(45.5019, -73.5674))  # Montreal
+        self.assertTrue(geo.is_in_usa(44.9, -74.9))         # Massena NY
         self.assertFalse(geo.is_in_usa(19.4326, -99.1332))  # Mexico City
         self.assertFalse(geo.is_in_usa(51.5074, -0.1278))   # London

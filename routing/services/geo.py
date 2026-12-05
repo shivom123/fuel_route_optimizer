@@ -92,10 +92,13 @@ def parse_latlng(text: str) -> tuple[float, float] | None:
 def is_in_usa(lat: float, lng: float) -> bool:
     """Rough bounding boxes for contiguous US, Alaska and Hawaii (approximate).
 
-    The contiguous box spans the Great Lakes, so a small box over southern
-    Ontario (north of Lake Ontario, no US land) is carved out of it.
+    The contiguous box also covers parts of Canada, so two small boxes with no
+    US land are carved out: southern Ontario (north of Lake Ontario) and the
+    Ottawa-Montreal area (north of the NY/VT border).
     """
     if 43.6 <= lat <= 46.0 and -80.5 <= lng <= -76.8:
+        return False
+    if 45.1 <= lat <= 47.0 and -76.8 <= lng <= -73.0:
         return False
     return (
         (24.4 <= lat <= 49.5 and -125.0 <= lng <= -66.9)

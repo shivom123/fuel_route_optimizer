@@ -122,3 +122,12 @@ GAZETTEER_FILE = BASE_DIR / "data" / "us_places_gazetteer.txt"
 GAZETTEER_COUSUB_FILE = BASE_DIR / "data" / "us_cousubs_gazetteer.txt"
 GEOCODE_CACHE_FILE = BASE_DIR / "data" / "geocode_cache.json"
 UNRESOLVED_STATIONS_CSV = BASE_DIR / "data" / "unresolved_stations.csv"
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"simple": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "simple"}},
+    "root": {"handlers": ["console"], "level": "WARNING"},
+    "loggers": {"routing": {"handlers": ["console"], "level": "INFO", "propagate": False}},
+}
