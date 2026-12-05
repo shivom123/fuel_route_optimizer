@@ -14,8 +14,18 @@ from routing.services.ors_client import (
     ORSConfigError,
     ORSNotFound,
     ORSQuotaExceeded,
+    ORSRouteError,
     ORSUnavailable,
     RouteResult,
+)
+from routing.services.route_planner import (
+    LocationNotFoundError,
+    RouteNotPossibleError,
+    RoutePlanner,
+    RoutingConfigError,
+    RoutingQuotaError,
+    RoutingUnavailableError,
+    _translate_ors_error,
 )
 from routing.services.station_index import StationIndex
 
@@ -242,6 +252,47 @@ class RoutePlanApiTests(ApiTestCase):
         self.assertEqual(body["fuel_stops"], [])
         self.assertEqual(body["total_fuel_cost"], 0)
         self.assertIn("within the vehicle range", body["note"])
+
+
+class PlannerInternalsTests(ApiTestCase):
+    def test_cached_result_is_not_shared_between_callers(self):
+        planner = RoutePlanner(client=self.fake, index=self.index)
+        first = planner.plan("Alpha, XX", "Beta, YY", 10)
+        first["fuel_stops"].clear()
+        first["meta"]["tampered"] = True
+        second = planner.plan("Alpha, XX", "Beta, YY", 10)
+        third = planner.plan("Alpha, XX", "Beta, YY", 10)
+        self.assertTrue(second["fuel_stops"])
+        self.assertNotIn("tampered", second["meta"])
+        self.assertIsNot(second, third)
+        self.assertTrue(second["meta"]["cached"])
+
+    def test_external_calls_are_counted_per_request(self):
+        planner = RoutePlanner(client=self.fake, index=self.index)
+        self.assertEqual(planner.plan("Alpha, XX", "Beta, YY", 10)["meta"]["external_api_calls"], 3)
+        self.assertEqual(
+            planner.plan("Alpha, XX", "Gamma, ZZ", 10)["meta"]["external_api_calls"], 2
+        )
+
+    def test_ors_errors_map_to_planner_errors(self):
+        cases = [
+            (ORSNotFound("x"), LocationNotFoundError, "Could not find a location for 'Nowhere'."),
+            (
+                ORSRouteError("point not found (ORS error 2010)"),
+                RouteNotPossibleError,
+                "point not found",
+            ),
+            (ORSQuotaExceeded("q"), RoutingQuotaError, "quota"),
+            (ORSUnavailable("u"), RoutingUnavailableError, "temporarily unavailable"),
+            (ORSConfigError("secret-key-details"), RoutingConfigError, "not configured"),
+        ]
+        for exc, planner_class, text in cases:
+            error = _translate_ors_error(exc, "Nowhere")
+            self.assertIsInstance(error, planner_class)
+            self.assertIn(text, str(error))
+        self.assertNotIn(
+            "secret-key-details", str(_translate_ors_error(ORSConfigError("secret-key-details")))
+        )
 
 
 class ThrottleTests(ApiTestCase):

@@ -1,28 +1,29 @@
 """Orchestrates a route request: resolve places, route, find stations, plan fuel."""
 
-import copy
 import hashlib
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+import numpy as np
 from django.conf import settings
 from django.core.cache import cache
 
 from . import geo
-from .optimizer import NoReachableStationError, plan_fuel_stops
+from .interfaces import RoutingProvider, StationFinder
+from .optimizer import FuelPlan, NoReachableStationError, plan_fuel_stops
 from .ors_client import (
-    ORSClient,
     ORSConfigError,
     ORSError,
     ORSNotFound,
     ORSQuotaExceeded,
     ORSRouteError,
     ORSUnavailable,
+    RouteResult,
     get_ors_client,
 )
-from .station_index import StationIndex, get_station_index
+from .station_index import RouteStation, get_station_index
 
 SAME_POINT_MILES = 0.1
 ROUTE_SAMPLE_MILES = 1.0  # spacing of the route line returned to clients and the station search
@@ -90,57 +91,74 @@ def _digest(*parts: Any) -> str:
     return hashlib.sha1("|".join(str(p) for p in parts).encode()).hexdigest()
 
 
+# ORS failure -> (planner error, message template). Templates may use {query}
+# (the text being geocoded) and {detail} (ORS's own message).
+_ORS_ERROR_MAP: dict[type[ORSError], tuple[type[PlannerError], str]] = {
+    ORSNotFound: (LocationNotFoundError, "Could not find a location for '{query}'."),
+    ORSRouteError: (RouteNotPossibleError, "No drivable route found: {detail}"),
+    ORSQuotaExceeded: (
+        RoutingQuotaError,
+        "The routing service quota was exceeded. Try again later.",
+    ),
+    ORSUnavailable: (
+        RoutingUnavailableError,
+        "The routing service is temporarily unavailable. Try again shortly.",
+    ),
+    # Never leak configuration details to API clients.
+    ORSConfigError: (RoutingConfigError, "Routing is not configured on the server."),
+}
+
+
 def _translate_ors_error(exc: ORSError, query: str | None = None) -> PlannerError:
     """The single place ORS failures become planner errors."""
-    if isinstance(exc, ORSNotFound):
-        return LocationNotFoundError(
-            f"Could not find a location for '{query}'." if query else str(exc)
-        )
-    if isinstance(exc, ORSRouteError):
-        return RouteNotPossibleError(f"No drivable route found: {exc}")
-    if isinstance(exc, ORSQuotaExceeded):
-        return RoutingQuotaError("The routing service quota was exceeded. Try again later.")
-    if isinstance(exc, ORSUnavailable):
-        return RoutingUnavailableError(
-            "The routing service is temporarily unavailable. Try again shortly."
-        )
-    if isinstance(exc, ORSConfigError):
-        return RoutingConfigError("Routing is not configured on the server.")  # never leak details
+    for ors_class, (planner_class, template) in _ORS_ERROR_MAP.items():
+        if isinstance(exc, ors_class):
+            return planner_class(
+                template.format(query=query if query is not None else exc, detail=exc)
+            )
     return RoutingUnavailableError("The routing service failed.")
 
 
-def _round_point(lat: float, lng: float) -> dict:
+@dataclass
+class _PlanContext:
+    """Per-request timer and counter of external API calls (never shared state)."""
+
+    started: float = field(default_factory=time.perf_counter)
+    external_calls: int = 0
+
+    def elapsed_ms(self) -> float:
+        return round((time.perf_counter() - self.started) * 1000, 1)
+
+
+def _round_point(lat: float, lng: float) -> dict[str, float]:
     return {"lat": round(lat, 5), "lng": round(lng, 5)}
 
 
 class RoutePlanner:
-    def __init__(self, client=None, index=None):
+    def __init__(self, client: RoutingProvider | None = None, index: StationFinder | None = None):
         self._client = client
         self._index = index
 
     @property
-    def client(self) -> ORSClient:
+    def client(self) -> RoutingProvider:
         """The injected client, or the shared one from settings."""
         return self._client or get_ors_client()
 
     @property
-    def index(self) -> StationIndex:
+    def index(self) -> StationFinder:
         """The injected index, or the shared one loaded from the DB."""
         return self._index if self._index is not None else get_station_index()
 
     def plan(self, start: str, finish: str, corridor_miles: float) -> dict:
         """Return the full route + fuel plan response for a start/finish pair."""
-        t0 = time.perf_counter()
-        calls = [0]
-
-        def elapsed() -> float:
-            return round((time.perf_counter() - t0) * 1000, 1)
+        ctx = _PlanContext()
 
         plan_key = "plan:v1:" + _digest(_normalize(start), _normalize(finish), corridor_miles)
-        cached = cache.get(plan_key)
-        if cached is not None:
-            result = copy.deepcopy(cached)
-            result["meta"].update(cached=True, external_api_calls=0, elapsed_ms=elapsed())
+        # Cache backends (LocMem, Redis) pickle values, so get() returns a private
+        # copy and set() stores a snapshot: we can mutate or return without copying.
+        result = cache.get(plan_key)
+        if result is not None:
+            result["meta"].update(cached=True, external_api_calls=0, elapsed_ms=ctx.elapsed_ms())
             return result
 
         index = self.index
@@ -150,14 +168,14 @@ class RoutePlanner:
             )
 
         try:
-            origin = self._resolve_location(start, calls)
-            destination = self._resolve_location(finish, calls)
+            origin = self._resolve_location(start, ctx)
+            destination = self._resolve_location(finish, ctx)
             if (
                 geo.haversine_miles(origin.lat, origin.lng, destination.lat, destination.lng)
                 < SAME_POINT_MILES
             ):
                 raise InvalidLocationError("Start and finish are the same place.")
-            calls[0] += 1
+            ctx.external_calls += 1
             route = self.client.directions(
                 (origin.lat, origin.lng), (destination.lat, destination.lng)
             )
@@ -168,11 +186,15 @@ class RoutePlanner:
         stations, plan, used = self._plan_fuel(index, route, cum, corridor_miles)
 
         result = self._build_response(origin, destination, route, cum, stations, plan, used)
-        result["meta"].update(external_api_calls=calls[0], cached=False, elapsed_ms=elapsed())
+        result["meta"].update(
+            external_api_calls=ctx.external_calls, cached=False, elapsed_ms=ctx.elapsed_ms()
+        )
         cache.set(plan_key, result, settings.ROUTE_CACHE_SECONDS)
-        return copy.deepcopy(result)
+        return result
 
-    def _plan_fuel(self, index, route, cum, corridor_miles):
+    def _plan_fuel(
+        self, index: StationFinder, route: RouteResult, cum: np.ndarray, corridor_miles: float
+    ) -> tuple[list[RouteStation], FuelPlan, float]:
         """Plan stops, retrying once with the widest corridor if coverage fails."""
         used = corridor_miles
         for attempt in (0, 1):
@@ -193,7 +215,8 @@ class RoutePlanner:
                     f"{exc} (searched {used:g} miles either side of the route)"
                 ) from exc
 
-    def _resolve_location(self, text: str, calls: list) -> ResolvedLocation:
+    def _resolve_location(self, text: str, ctx: _PlanContext) -> ResolvedLocation:
+        """Coordinates are used as is; place names are geocoded (and cached)."""
         try:
             parsed = geo.parse_latlng(text)
         except ValueError as exc:
@@ -210,7 +233,7 @@ class RoutePlanner:
             hit = cache.get(key)
             if hit is None:
                 try:
-                    calls[0] += 1
+                    ctx.external_calls += 1
                     found = self.client.geocode(text)
                 except ORSNotFound as exc:
                     raise _translate_ors_error(exc, text) from exc
@@ -224,8 +247,16 @@ class RoutePlanner:
         return ResolvedLocation(text, label, lat, lng)
 
     def _build_response(
-        self, origin, destination, route, cum, stations, plan, corridor_used
-    ) -> dict:
+        self,
+        origin: ResolvedLocation,
+        destination: ResolvedLocation,
+        route: RouteResult,
+        cum: np.ndarray,
+        stations: list[RouteStation],
+        plan: FuelPlan,
+        corridor_used: float,
+    ) -> dict[str, Any]:
+        """Assemble the JSON-serialisable response dict (without timing meta)."""
         idx = geo.sample_indices(cum, ROUTE_SAMPLE_MILES)
         line = [[round(float(lng), 5), round(float(lat), 5)] for lat, lng in route.points[idx]]
 
@@ -304,7 +335,8 @@ class RoutePlanner:
         }
 
     @staticmethod
-    def _point_feature(lat: float, lng: float, properties: dict) -> dict:
+    def _point_feature(lat: float, lng: float, properties: dict[str, Any]) -> dict[str, Any]:
+        """GeoJSON Point feature (coordinates are [lng, lat])."""
         return {
             "type": "Feature",
             "properties": properties,
