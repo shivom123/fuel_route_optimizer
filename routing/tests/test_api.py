@@ -1,5 +1,6 @@
 """API and map page tests with a fake ORS client (no network)."""
 
+from decimal import Decimal
 from unittest import mock
 
 import numpy as np
@@ -25,6 +26,7 @@ from routing.services.route_planner import (
     RoutingConfigError,
     RoutingQuotaError,
     RoutingUnavailableError,
+    _money,
     _translate_ors_error,
 )
 from routing.services.station_index import StationIndex
@@ -255,6 +257,19 @@ class RoutePlanApiTests(ApiTestCase):
 
 
 class PlannerInternalsTests(ApiTestCase):
+    def test_money_is_exact_to_the_cent(self):
+        self.assertEqual(_money(Decimal("0.125")), Decimal("0.13"))  # halves round up
+        self.assertEqual(_money(Decimal("2.675")), Decimal("2.68"))
+        self.index = StationIndex(
+            [station(i, -100 + i * 0.7, price=2.9 + (i % 7) * 0.037) for i in range(1, 15)]
+        )
+        for finish in ("Beta, YY", "Gamma, ZZ"):
+            body = self.post(finish=finish).json()
+            costs = [Decimal(str(s["cost"])) for s in body["fuel_stops"]]
+            self.assertEqual(sum(costs, Decimal(0)), Decimal(str(body["total_fuel_cost"])))
+            for stop_cost in costs:
+                self.assertEqual(stop_cost, stop_cost.quantize(Decimal("0.01")))
+
     def test_cached_result_is_not_shared_between_callers(self):
         planner = RoutePlanner(client=self.fake, index=self.index)
         first = planner.plan("Alpha, XX", "Beta, YY", 10)

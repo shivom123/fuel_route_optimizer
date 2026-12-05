@@ -4,6 +4,7 @@ import hashlib
 import re
 import time
 from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 import numpy as np
@@ -128,6 +129,14 @@ class _PlanContext:
 
     def elapsed_ms(self) -> float:
         return round((time.perf_counter() - self.started) * 1000, 1)
+
+
+CENT = Decimal("0.01")
+
+
+def _money(value: Decimal) -> Decimal:
+    """Round to whole cents, halves up."""
+    return value.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 def _round_point(lat: float, lng: float) -> dict[str, float]:
@@ -279,8 +288,13 @@ class RoutePlanner:
                 ),
             ],
         )
+        total_cost = Decimal(0)
         for order, stop in enumerate(plan.stops, start=1):
             st = stop.station
+            # The optimizer works in floats; money is computed in Decimal here. Cost uses
+            # the unrounded gallons, and the total is the sum of the rounded stop costs.
+            cost = _money(Decimal(repr(stop.gallons)) * Decimal(f"{stop.price:.3f}"))
+            total_cost += cost
             item = {
                 "order": order,
                 "opis_id": st.opis_id,
@@ -293,7 +307,7 @@ class RoutePlanner:
                 "off_route_miles": round(st.off_route_miles, 1),
                 "price_per_gallon": round(stop.price, 3),
                 "gallons": round(stop.gallons, 2),
-                "cost": round(stop.cost, 2),
+                "cost": float(cost),
                 "fuel_on_arrival_miles": round(stop.fuel_on_arrival_miles, 1),
             }
             stops.append(item)
@@ -317,7 +331,7 @@ class RoutePlanner:
             "total_distance_miles": round(route.distance_miles, 1),
             "estimated_duration_hours": round(route.duration_hours, 2),
             "total_gallons_purchased": round(plan.total_gallons, 2),
-            "total_fuel_cost": round(plan.total_cost, 2),
+            "total_fuel_cost": float(total_cost),
             "currency": "USD",
             "vehicle": {
                 "range_miles": settings.VEHICLE_RANGE_MILES,
