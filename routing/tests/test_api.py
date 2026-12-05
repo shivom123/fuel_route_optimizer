@@ -1,10 +1,13 @@
 """API and map page tests with a fake ORS client (no network)."""
 
+import tempfile
 from decimal import Decimal
+from io import StringIO
 from unittest import mock
 
 import numpy as np
 from django.core.cache import cache
+from django.core.management import call_command
 from django.test import TestCase
 from rest_framework.test import APIClient
 from rest_framework.throttling import AnonRateThrottle
@@ -347,6 +350,22 @@ class PageTests(ApiTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertContains(response, "Could not find a location", status_code=400)
         self.assertContains(response, "Nowhere, QQ", status_code=400)
+
+    def test_openapi_schema_and_docs_are_served(self):
+        schema = self.client_api.get("/api/schema/?format=json")
+        self.assertEqual(schema.status_code, 200)
+        self.assertIn("/api/route/", schema.json()["paths"])
+        self.assertEqual(self.client.get("/api/docs/").status_code, 200)
+
+    def test_openapi_schema_validates_without_warnings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            call_command(
+                "spectacular",
+                validate=True,
+                fail_on_warn=True,
+                file=f"{tmp}/schema.yml",
+                stderr=StringIO(),
+            )
 
     def test_root_redirects_to_map(self):
         self.assertRedirects(self.client.get("/"), "/map/")

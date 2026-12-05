@@ -8,10 +8,16 @@ from django.http import HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.views import View
+from drf_spectacular.utils import OpenApiExample, extend_schema
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .serializers import RouteRequestSerializer
+from .serializers import (
+    ErrorResponseSerializer,
+    HealthResponseSerializer,
+    RoutePlanResponseSerializer,
+    RouteRequestSerializer,
+)
 from .services.ors_client import PLACEHOLDER_KEY
 from .services.route_planner import PlannerError, get_route_planner
 from .services.station_index import get_station_index
@@ -45,7 +51,40 @@ def _map_url(request, params: dict) -> str:
     return request.build_absolute_uri(reverse("route-map")) + "?" + query
 
 
+ROUTE_PLAN_DOCS = extend_schema(
+    summary="Plan a route with the cheapest fuel stops",
+    description=(
+        "Resolves start and finish (place names or `lat,lng`), makes one directions call and "
+        "returns the route, optimal fuel stops and total cost. Place names cost one extra "
+        "geocoding call each; identical requests are served from cache."
+    ),
+    request=RouteRequestSerializer,
+    responses={
+        200: RoutePlanResponseSerializer,
+        400: ErrorResponseSerializer,
+        422: ErrorResponseSerializer,
+        429: ErrorResponseSerializer,
+        500: ErrorResponseSerializer,
+        502: ErrorResponseSerializer,
+        503: ErrorResponseSerializer,
+    },
+    examples=[
+        OpenApiExample(
+            "Chicago to Dallas",
+            value={"start": "Chicago, IL", "finish": "Dallas, TX"},
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Coordinates with a wider corridor",
+            value={"start": "41.8781,-87.6298", "finish": "32.7767,-96.7970", "corridor_miles": 20},
+            request_only=True,
+        ),
+    ],
+)
+
+
 class RoutePlanView(APIView):
+    @ROUTE_PLAN_DOCS
     def post(self, request) -> Response:
         serializer = RouteRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)  # errors formatted by custom_exception_handler
@@ -84,6 +123,7 @@ class RouteMapView(View):
 class HealthView(APIView):
     throttle_classes = []  # monitoring must never be rate limited
 
+    @extend_schema(summary="Service health", responses=HealthResponseSerializer)
     def get(self, request) -> Response:
         key = (settings.ORS_API_KEY or "").strip()
         return Response(
