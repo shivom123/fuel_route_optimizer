@@ -252,7 +252,7 @@ seconds). Our own work (corridor search, optimizer, response) was about 30 ms fo
 ## Testing
 
 ```bash
-python manage.py test routing        # 90 tests, no network needed
+python manage.py test routing        # 91 tests, no network needed
 pip install -r requirements-dev.txt  # adds ruff
 ruff check . && ruff format --check .
 ```
@@ -308,3 +308,6 @@ postman/                 Collection and local environment
   not throttled. OpenRouteService is called synchronously, so an async view or a task queue would
   help under load.
 - `is_in_usa` uses rough bounding boxes, so some points near the border can be misclassified.
+- Map tiles come from OpenStreetMap's volunteer servers, which require a Referer header; the tile
+  layer sets `referrerPolicy` because Django's default Referrer-Policy (`same-origin`) would strip it.
+  For production I'd use a commercial or self-hosted tile provider.

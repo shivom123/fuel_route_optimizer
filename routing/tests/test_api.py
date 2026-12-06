@@ -345,6 +345,13 @@ class PageTests(ApiTestCase):
         self.assertIn('name="start"', html)
         self.assertNotIn('id="route-data"', html)
 
+    def test_map_tiles_send_referer_for_osm(self):
+        response = self.client.get("/map/")
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn("tile.openstreetmap.org", html)
+        self.assertIn('referrerPolicy: "strict-origin-when-cross-origin"', html)
+
     def test_map_error_keeps_form_and_status(self):
         response = self.client.get("/map/", {"start": "Nowhere, QQ", "finish": "Beta, YY"})
         self.assertEqual(response.status_code, 400)

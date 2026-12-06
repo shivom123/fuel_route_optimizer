@@ -94,6 +94,9 @@
   var map = L.map("map").setView([39.5, -98.35], 4);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
+    // Django sends Referrer-Policy: same-origin, which strips the Referer that
+    // OpenStreetMap's tile usage policy requires; send the origin for tiles only.
+    referrerPolicy: "strict-origin-when-cross-origin",
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
   }).addTo(map);
 
