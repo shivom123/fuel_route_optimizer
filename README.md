@@ -7,8 +7,7 @@ cheapest places to buy fuel along it, and the total fuel cost. The vehicle has a
 10 miles per gallon and starts with a full tank. Fuel prices come from the provided CSV. A built-in
 Leaflet page draws the route and the stops on a map.
 
-> Screenshot placeholder: add `docs/map-screenshot.png` and replace this line with
-> `![Route map](docs/map-screenshot.png)`.
+![Route map: Chicago to Dallas](docs/map-screenshot.png)
 
 ## Features
 
@@ -298,8 +297,9 @@ postman/                 Collection and local environment
 - Station coordinates are city centroids, so a truck stop can be a few miles from where it is drawn.
   Geocoding exact addresses would improve accuracy and the "within 10 miles" test.
 - Detours are ignored. A real planner would add the extra distance to reach each exit to the cost.
-- The optimizer minimises fuel cost only, so it can suggest very small top-ups (for example 1 gallon)
-  to reach a cheaper station. A minimum purchase or a stop-count penalty would be easy to add.
+- The optimizer minimises fuel cost only, so long routes can include small top-up stops (1-2 gallons)
+  that save cents. A real product would add a per-stop cost (time, detour) or a minimum purchase; that
+  is a product decision, so I kept the pure cost-optimal version, verified against a brute-force solver.
 - The default cache is per process. Behind several workers set `REDIS_URL` (supported) so they share it.
 - SQLite plus an in-memory index is fine for about 7,000 stations. For nationwide scale or live
   queries, PostGIS would be the next step.
